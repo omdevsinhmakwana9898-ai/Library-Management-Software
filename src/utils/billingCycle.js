@@ -345,41 +345,82 @@ export function durationWithAddonQuote({
   };
 }
 
+/** Billing day B (1–28) from library cycle settings, or a bare number. */
+export function billingDayFrom(cfg) {
+  if (typeof cfg === 'number') return Math.min(28, Math.max(1, Math.round(cfg) || 1));
+  const n = Number(cfg?.calendarBillingDay ?? cfg?.billingDay);
+  return Math.min(28, Math.max(1, Number.isFinite(n) && n ? n : 1));
+}
+
+/** First billing date on or after `start` for billing day B. */
+function firstBillingDateOnOrAfter(start, billingDay) {
+  const { y, m, d } = parse(start);
+  const thisMonth = `${y}-${pad(m)}-${pad(billingDay)}`;
+  if (d <= billingDay) return thisMonth;
+  return addMonthsAnchored(thisMonth, 1, billingDay);
+}
+
+function rangeCharge(monthly, from, to) {
+  if (!from || !to || to < from) {
+    return { raw: 0, amount: 0, days: 0, from: from || null, to: to || null, segments: [] };
+  }
+  return extraDaysCharge(monthly, from, daysInclusive(from, to));
+}
+
 /**
- * Staff-chosen inclusive start and end. Take as many whole months from the
- * start as fit (start + N months − 1 <= end), then charge leftover days at
- * monthlyFee / days-in-that-calendar-month, rounding once at the end.
+ * Staff-chosen inclusive start and end, aligned to the library billing day B.
+ * (1) Leading partial days from start up to the day before the first billing
+ *     date on/after start, each at monthlyFee / days-in-that-calendar-month.
+ * (2) As many full billing months (B through B−1) as fit, at the monthly fee.
+ * (3) Trailing partial days after the last full billing month through end,
+ *     at the same per-calendar-month day rate.
+ * The total is rounded once to the nearest rupee.
  */
-export function customDatesQuote(monthlyFee, start, end) {
+export function customDatesQuote(monthlyFee, start, end, cfg) {
   const monthly = Math.round(Number(monthlyFee) || 0);
   if (!start || !end || end < start) return null;
+  const billingDay = billingDayFrom(cfg);
+  const firstBilling = firstBillingDateOnOrAfter(start, billingDay);
+  const leadingTo = addDays(firstBilling, -1);
+  const leadingCharge = (firstBilling > start && start <= end)
+    ? rangeCharge(monthly, start, leadingTo < end ? leadingTo : end)
+    : { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
+
   let months = 0;
+  let monthStart = null;
   let monthEnd = null;
-  while (true) {
-    const candidate = addDays(addMonthsAnchored(start, months + 1), -1);
-    if (candidate <= end) {
-      months += 1;
-      monthEnd = candidate;
-    } else {
-      break;
-    }
+  let cursor = firstBilling;
+  while (cursor <= end) {
+    const fullEnd = addDays(addMonthsAnchored(cursor, 1, billingDay), -1);
+    if (fullEnd > end) break;
+    months += 1;
+    if (!monthStart) monthStart = cursor;
+    monthEnd = fullEnd;
+    cursor = addDays(fullEnd, 1);
   }
+
+  const trailingFrom = months > 0
+    ? addDays(monthEnd, 1)
+    : (firstBilling <= end ? firstBilling : null);
+  const trailingCharge = (trailingFrom && trailingFrom <= end)
+    ? rangeCharge(monthly, trailingFrom, end)
+    : { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
+
   const monthAmount = months * monthly;
-  const leftoverFrom = months > 0 ? addDays(monthEnd, 1) : start;
-  let daysCharge = { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
-  if (leftoverFrom <= end) {
-    daysCharge = extraDaysCharge(monthly, leftoverFrom, daysInclusive(leftoverFrom, end));
-  }
+  const amount = Math.round(leadingCharge.raw + monthAmount + trailingCharge.raw);
   return {
     start,
     end,
+    billingDay,
     months,
-    monthStart: months > 0 ? start : null,
+    monthStart,
     monthEnd,
     monthAmount,
     monthly,
-    daysCharge,
-    amount: Math.round(monthAmount + daysCharge.raw),
+    leadingCharge,
+    daysCharge: trailingCharge,
+    trailingCharge,
+    amount,
   };
 }
 
@@ -387,39 +428,78 @@ export function customDatesQuote(monthlyFee, start, end) {
 export function formatPriceBreakdown(quote) {
   if (!quote) return '';
   const fmt = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
-  const parts = [];
-  let accounted = 0;
+  const monthly = Number(quote.monthly) || 0;
+  const items = [];
   const hasGap = Number(quote.gapAmount) > 0 && quote.days > 0 && quote.from && quote.to;
   if (hasGap) {
-    parts.push(`${fmt(quote.gapAmount)} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to})`);
-    accounted += Number(quote.gapAmount) || 0;
+    items.push({
+      raw: Number(quote.gapAmount) || 0,
+      rounded: true,
+      text: `${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to})`,
+    });
   }
+  const pushDayCharge = (charge) => {
+    if (!charge || !(charge.days > 0)) return;
+    const segs = (charge.segments && charge.segments.length)
+      ? charge.segments
+      : [{ from: charge.from, to: charge.to, days: charge.days, totalDays: charge.totalDays }];
+    for (const seg of segs) {
+      const raw = monthly && seg.totalDays
+        ? (monthly * seg.days) / seg.totalDays
+        : (Number(charge.raw) || 0);
+      const d = seg.days;
+      items.push({
+        raw,
+        text: `${d} day${d === 1 ? '' : 's'} (${seg.from} to ${seg.to})`,
+      });
+    }
+  };
+  pushDayCharge(quote.leadingCharge);
   const regular = Number(quote.regularMonths) || 0;
   if (regular > 0) {
     const label = regular === 1 ? '1 month' : `${regular} months`;
     const range = quote.regularEnd ? ` (${quote.regularStart || quote.start} to ${quote.regularEnd})` : '';
-    parts.push(`${fmt(quote.regularAmount)} for ${label}${range}`);
-    accounted += Number(quote.regularAmount) || 0;
+    items.push({ raw: Number(quote.regularAmount) || 0, rounded: true, text: `${label}${range}` });
   }
   const addM = Number(quote.addonMonths) || 0;
   if (addM > 0) {
     const label = addM === 1 ? '1 add-on month' : `${addM} add-on months`;
     const range = quote.addonMonthStart && quote.addonMonthEnd ? ` (${quote.addonMonthStart} to ${quote.addonMonthEnd})` : '';
-    parts.push(`${fmt(quote.addonMonthAmount)} for ${label}${range}`);
-    accounted += Number(quote.addonMonthAmount) || 0;
+    items.push({ raw: Number(quote.addonMonthAmount) || 0, rounded: true, text: `${label}${range}` });
   } else if (regular === 0) {
     const m = Number(quote.months || quote.extraMonths) || 0;
     if (m > 0 && quote.monthEnd) {
       const mStart = quote.monthStart || quote.start;
       const label = m === 1 ? '1 month' : `${m} months`;
-      parts.push(`${fmt(quote.monthAmount)} for ${label} (${mStart} to ${quote.monthEnd})`);
-      accounted += Number(quote.monthAmount) || 0;
+      items.push({
+        raw: Number(quote.monthAmount) || 0,
+        rounded: true,
+        text: `${label} (${mStart} to ${quote.monthEnd})`,
+      });
     }
   }
-  if (quote.daysCharge && quote.daysCharge.days > 0) {
-    const dayAmt = quote.amount != null ? Number(quote.amount) - accounted : quote.daysCharge.raw;
-    const d = quote.daysCharge.days;
-    parts.push(`${fmt(dayAmt)} for ${d} day${d === 1 ? '' : 's'} (${quote.daysCharge.from} to ${quote.daysCharge.to})`);
+  // Trailing (or leftover) days for end-date / addon quotes. Skip if this
+  // daysCharge is the same object already shown as leadingCharge.
+  if (quote.daysCharge && quote.daysCharge !== quote.leadingCharge) {
+    pushDayCharge(quote.daysCharge);
   }
+
+  const parts = [];
+  let accounted = 0;
+  items.forEach((item, i) => {
+    const isLast = i === items.length - 1;
+    let amt;
+    if (isLast && quote.amount != null && !item.rounded) {
+      amt = Number(quote.amount) - accounted;
+    } else if (item.rounded) {
+      amt = Math.round(Number(item.raw) || 0);
+    } else if (isLast && quote.amount != null) {
+      amt = Number(quote.amount) - accounted;
+    } else {
+      amt = Math.round(Number(item.raw) || 0);
+    }
+    parts.push(`${fmt(amt)} for ${item.text}`);
+    accounted += amt;
+  });
   return parts.join(' + ');
 }
