@@ -211,6 +211,10 @@ export function alignedRenewalQuote(fee, currentExpiry, cfg, extraMonths = 0, ex
     gapAmount: bridge.amount,
     extraMonths: ext.months,
     extraDays: ext.extraDays,
+    addonMonths: ext.months,
+    addonMonthAmount: ext.monthAmount,
+    addonMonthStart: ext.monthStart,
+    addonMonthEnd: ext.monthEnd,
     months: ext.months,
     monthly,
     monthAmount: ext.monthAmount,
@@ -240,6 +244,10 @@ export function alignedAdmissionQuote(fee, joinDate, cfg, extraMonths = 0, extra
     gapAmount: first.amount,
     extraMonths: ext.months,
     extraDays: ext.extraDays,
+    addonMonths: ext.months,
+    addonMonthAmount: ext.monthAmount,
+    addonMonthStart: ext.monthStart,
+    addonMonthEnd: ext.monthEnd,
     months: ext.months,
     monthly,
     monthAmount: ext.monthAmount,
@@ -278,6 +286,62 @@ export function unalignedDurationQuote({
     monthEnd: m > 0 ? endForMonths : null,
     daysCharge,
     amount: Math.round(monthAmt + daysCharge.raw),
+  };
+}
+
+
+/**
+ * Regular plan months plus add-on months and days stacked on top.
+ * Regular months use the plan package price; add-on months use the monthly fee.
+ * Breakdown fields let the UI show regular + add-on separately.
+ */
+export function durationWithAddonQuote({
+  monthlyFee,
+  regularMonthAmount,
+  start,
+  regularMonths = 1,
+  addonMonths = 0,
+  addonDays = 0,
+  endForRegular,
+  endForTotalMonths,
+} = {}) {
+  const regular = Math.max(0, parseInt(regularMonths, 10) || 0);
+  const addM = Math.max(0, parseInt(addonMonths, 10) || 0);
+  const addD = Math.max(0, parseInt(addonDays, 10) || 0);
+  const monthly = Math.round(Number(monthlyFee) || 0);
+  const regularAmt = regular > 0
+    ? (regularMonthAmount != null ? Math.round(Number(regularMonthAmount)) : regular * monthly)
+    : 0;
+  const addonMonthAmt = addM * monthly;
+  const totalMonths = regular + addM;
+  const regularEnd = regular > 0 ? endForRegular : (start ? addDays(start, -1) : null);
+  const totalMonthEnd = totalMonths > 0 ? (endForTotalMonths ?? endForRegular) : regularEnd;
+  let end = totalMonths > 0 ? totalMonthEnd : (start ? addDays(start, -1) : null);
+  let daysCharge = { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
+  if (addD > 0 && start) {
+    const from = totalMonths > 0 ? addDays(totalMonthEnd, 1) : start;
+    daysCharge = extraDaysCharge(monthly, from, addD);
+    end = daysCharge.to;
+  }
+  return {
+    start,
+    end,
+    regularMonths: regular,
+    addonMonths: addM,
+    extraDays: addD,
+    months: totalMonths,
+    monthly,
+    regularAmount: regularAmt,
+    addonMonthAmount: addonMonthAmt,
+    monthAmount: regularAmt + addonMonthAmt,
+    regularStart: regular > 0 ? start : null,
+    regularEnd: regular > 0 ? endForRegular : null,
+    monthStart: totalMonths > 0 ? start : null,
+    monthEnd: totalMonths > 0 ? totalMonthEnd : null,
+    addonMonthStart: addM > 0 ? (regular > 0 ? addDays(endForRegular, 1) : start) : null,
+    addonMonthEnd: addM > 0 ? totalMonthEnd : null,
+    daysCharge,
+    amount: Math.round(regularAmt + addonMonthAmt + daysCharge.raw),
   };
 }
 
@@ -330,12 +394,27 @@ export function formatPriceBreakdown(quote) {
     parts.push(`${fmt(quote.gapAmount)} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to})`);
     accounted += Number(quote.gapAmount) || 0;
   }
-  const m = Number(quote.months || quote.extraMonths) || 0;
-  if (m > 0 && quote.monthEnd) {
-    const mStart = quote.monthStart || quote.start;
-    const label = m === 1 ? '1 month' : `${m} months`;
-    parts.push(`${fmt(quote.monthAmount)} for ${label} (${mStart} to ${quote.monthEnd})`);
-    accounted += Number(quote.monthAmount) || 0;
+  const regular = Number(quote.regularMonths) || 0;
+  if (regular > 0) {
+    const label = regular === 1 ? '1 month' : `${regular} months`;
+    const range = quote.regularEnd ? ` (${quote.regularStart || quote.start} to ${quote.regularEnd})` : '';
+    parts.push(`${fmt(quote.regularAmount)} for ${label}${range}`);
+    accounted += Number(quote.regularAmount) || 0;
+  }
+  const addM = Number(quote.addonMonths) || 0;
+  if (addM > 0) {
+    const label = addM === 1 ? '1 add-on month' : `${addM} add-on months`;
+    const range = quote.addonMonthStart && quote.addonMonthEnd ? ` (${quote.addonMonthStart} to ${quote.addonMonthEnd})` : '';
+    parts.push(`${fmt(quote.addonMonthAmount)} for ${label}${range}`);
+    accounted += Number(quote.addonMonthAmount) || 0;
+  } else if (regular === 0) {
+    const m = Number(quote.months || quote.extraMonths) || 0;
+    if (m > 0 && quote.monthEnd) {
+      const mStart = quote.monthStart || quote.start;
+      const label = m === 1 ? '1 month' : `${m} months`;
+      parts.push(`${fmt(quote.monthAmount)} for ${label} (${mStart} to ${quote.monthEnd})`);
+      accounted += Number(quote.monthAmount) || 0;
+    }
   }
   if (quote.daysCharge && quote.daysCharge.days > 0) {
     const dayAmt = quote.amount != null ? Number(quote.amount) - accounted : quote.daysCharge.raw;

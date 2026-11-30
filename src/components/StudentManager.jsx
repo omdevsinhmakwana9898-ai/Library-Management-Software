@@ -36,7 +36,7 @@ import { paymentRowCanOpenReceipt } from '../utils/receipt';
 import { api } from '../utils/api';
 import { useWhatsappStatus, isDisconnected } from '../utils/whatsappStatus';
 import { clientCanEditAmount } from '../utils/amountPermission';
-import { cycleConfig, effectiveCycleConfig, cycleFor, addDays, bridgeCharge, alignedRenewalQuote, unalignedDurationQuote, customDatesQuote, formatPriceBreakdown, upgradeCharge } from '../utils/billingCycle';
+import { cycleConfig, effectiveCycleConfig, cycleFor, addDays, bridgeCharge, alignedRenewalQuote, durationWithAddonQuote, customDatesQuote, formatPriceBreakdown, upgradeCharge } from '../utils/billingCycle';
 import { DurationEntry, DurationModeToggle } from './DurationEntry';
 import { isAdmissionVoid } from '../utils/admissionVoid.js';
 import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
@@ -328,10 +328,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       setRenewSplitBreakdown([{ method: '', amount: '' }]);
       setRenewProofs([]);
       setRenewDurationMode('plan');
-      setRenewBuilderMonths(1);
-      setRenewBuilderDays(0);
-      setRenewPrimaryUnit('months');
-      setRenewSecondLine(false);
+      setRenewAddonMonths(0);
+      setRenewAddonDays(0);
       setRenewCustomEnd('');
       setIsRenewModalOpen(true);
       if (setRenewActionStudent) setRenewActionStudent(null);
@@ -372,14 +370,11 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   // Issue #9: system-computed price, so a manual change is flagged for the server permission check + audit.
   const [renewSuggested, setRenewSuggested] = useState(0);
   const [renewAlign, setRenewAlign] = useState(null);
-  const [renewAlignExtra, setRenewAlignExtra] = useState(0);
+  const [renewAddonMonths, setRenewAddonMonths] = useState(0);
+  const [renewAddonDays, setRenewAddonDays] = useState(0);
   const [renewDurationMode, setRenewDurationMode] = useState('plan');
-  const [renewBuilderMonths, setRenewBuilderMonths] = useState(1);
-  const [renewBuilderDays, setRenewBuilderDays] = useState(0);
-  const [renewPrimaryUnit, setRenewPrimaryUnit] = useState('months');
-  const [renewSecondLine, setRenewSecondLine] = useState(false);
   const [renewCustomEnd, setRenewCustomEnd] = useState('');
-  const setRenewAmount = (v) => { setRenewAmountRaw(v); setRenewSuggested(v); setRenewAlign(null); setRenewAlignExtra(0); };
+  const setRenewAmount = (v) => { setRenewAmountRaw(v); setRenewSuggested(v); setRenewAlign(null); };
   const [relocCollect, setRelocCollect] = useState(true);
   const [relocMethod, setRelocMethod] = useState('Cash');
   const [relocReferenceNo, setRelocReferenceNo] = useState('');
@@ -642,34 +637,29 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
         customEnd: renewCustomEnd,
       };
     }
-    if (renewDurationMode === 'builder') {
-      const months = Math.max(0, parseInt(renewBuilderMonths, 10) || 0);
-      const days = Math.max(0, parseInt(renewBuilderDays, 10) || 0);
-      return {
-        ...base,
-        durationMonths: months,
-        extraDays: days,
-        cycle: cycleForPlan(plan, { aligned: !!renewAlign }),
-        alignTo: renewAlign?.to,
-        alignExtraMonths: renewAlign ? months : 0,
-      };
-    }
+    const addonMonths = Math.max(0, parseInt(renewAddonMonths, 10) || 0);
+    const addonDays = Math.max(0, parseInt(renewAddonDays, 10) || 0);
+    const regular = Math.max(1, parseInt(renewDuration, 10) || 1);
     return {
       ...base,
-      durationMonths: renewDuration,
+      durationMonths: renewAlign ? regular : regular + addonMonths,
+      extraDays: addonDays,
       cycle: cycleForPlan(plan, { aligned: !!renewAlign }),
       alignTo: renewAlign?.to,
-      alignExtraMonths: renewAlign ? renewAlignExtra : 0,
+      alignExtraMonths: renewAlign ? addonMonths : 0,
     };
   };
 
   const monthlyFeeForPlan = (plan) => Number(getPlanBasePrice(plan, 1) || 0);
 
-  const applyBuilderRenewPrice = (months, days, aligned = !!renewAlign) => {
+  const applyPlanRenewPrice = (regularMonths, addonMonths, addonDays, aligned = !!renewAlign) => {
     const plan = plans.find(p => p.id === renewPlanId);
     const monthly = monthlyFeeForPlan(plan);
+    const regular = Math.max(1, parseInt(regularMonths, 10) || 1);
+    const addM = Math.max(0, parseInt(addonMonths, 10) || 0);
+    const addD = Math.max(0, parseInt(addonDays, 10) || 0);
     if (aligned && selectedStudent?.expiryDate && cycleCfg.mode !== 'ANNIVERSARY') {
-      const q = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, months, days);
+      const q = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, addM, addD);
       if (q && !q.aligned) {
         setRenewAmountRaw(q.amount);
         setRenewSuggested(q.amount);
@@ -678,11 +668,20 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       }
     }
     const start = calculateRenewalStartDate(selectedStudent?.expiryDate, renewPaidOn);
-    const monthEnd = months > 0 ? periodEndWithExtraDays(start, months, 0, { anchorDay: start ? Number(start.slice(8, 10)) : undefined, cycle: cycleForPlan(plan) }) : null;
-    const monthAmount = months > 0 ? getPlanBasePrice(plan, months) : 0;
-    const q = unalignedDurationQuote({ monthlyFee: monthly, monthAmount, start, months, extraDays: days, endForMonths: monthEnd });
+    const opts = { anchorDay: start ? Number(start.slice(8, 10)) : undefined, cycle: cycleForPlan(plan) };
+    const q = durationWithAddonQuote({
+      monthlyFee: monthly,
+      regularMonthAmount: getPlanBasePrice(plan, regular),
+      start,
+      regularMonths: regular,
+      addonMonths: addM,
+      addonDays: addD,
+      endForRegular: periodEndDate(start, regular, opts),
+      endForTotalMonths: periodEndDate(start, regular + addM, opts),
+    });
     setRenewAmountRaw(q.amount);
     setRenewSuggested(q.amount);
+    setRenewAlign(null);
   };
 
   const applyEndDateRenewPrice = (end, planId = renewPlanId) => {
@@ -694,7 +693,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       setRenewAmountRaw(q.amount);
       setRenewSuggested(q.amount);
       setRenewAlign(null);
-      setRenewAlignExtra(0);
+      setRenewAddonMonths(0);
+    setRenewAddonDays(0);
     }
   };
 
@@ -723,12 +723,11 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     setRenewFreshStart(todayStr);
     setRenewProofs([]);
     setRenewAlign(null);
-    setRenewAlignExtra(0);
+    setRenewAddonMonths(0);
+    setRenewAddonDays(0);
     setRenewDurationMode('plan');
     setRenewBuilderMonths(1);
     setRenewBuilderDays(0);
-    setRenewPrimaryUnit('months');
-    setRenewSecondLine(false);
     setRenewCustomEnd('');
     setIsRenewModalOpen(true);
   };
@@ -744,13 +743,6 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       const start = calculateRenewalStartDate(selectedStudent.expiryDate, renewPaidOn);
       if (!renewCustomEnd || renewCustomEnd < start) {
         toast.error("Pick an end date on or after the period start.");
-        return;
-      }
-    } else if (renewDurationMode === 'builder') {
-      const months = Math.max(0, parseInt(renewBuilderMonths, 10) || 0);
-      const days = Math.max(0, parseInt(renewBuilderDays, 10) || 0);
-      if (!renewAlign && months <= 0 && days <= 0) {
-        toast.error("Enter a duration in months or days.");
         return;
       }
     } else {
@@ -800,16 +792,16 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     const period = renewalPeriodForStudent(selectedStudent, renewPeriodOptions(plan));
     const startStr = period.start;
     const expiryStr = period.end;
+    const addonMonths = Math.max(0, parseInt(renewAddonMonths, 10) || 0);
+    const addonDays = Math.max(0, parseInt(renewAddonDays, 10) || 0);
     const durationLabel = renewDurationMode === 'endDate'
       ? 'Custom dates'
-      : renewDurationMode === 'builder'
-        ? formatMixedDurationLabel(renewBuilderMonths, renewBuilderDays)
+      : (addonMonths || addonDays)
+        ? `${formatDurationLabel(renewDuration, planPricingUnit(plan))} + ${formatMixedDurationLabel(addonMonths, addonDays)}`
         : formatDurationLabel(renewDuration, planPricingUnit(plan));
     const storedMonths = renewDurationMode === 'plan'
       ? Number(renewDuration || 1)
-      : renewDurationMode === 'builder'
-        ? Math.max(0, parseInt(renewBuilderMonths, 10) || 0)
-        : (customDatesQuote(getPlanBasePrice(plan, 1), startStr, expiryStr)?.months || 0);
+      : (customDatesQuote(getPlanBasePrice(plan, 1), startStr, expiryStr)?.months || 0);
     
     const result = await renewSubscription(selectedStudent.id, {
       planId: plan.id,
@@ -817,7 +809,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       shiftId: renewShiftId || plan.shiftIds?.[0] || selectedStudent.shiftId,
       shift: shifts.find(sh => sh.id === (renewShiftId || plan.shiftIds?.[0]))?.name || selectedStudent.shift,
       durationMonths: storedMonths,
-      ...(renewDurationMode === 'builder' && Number(renewBuilderDays) > 0 ? { extraDays: Number(renewBuilderDays) } : {}),
+      ...(renewDurationMode === 'plan' && addonMonths > 0 ? { addonMonths } : {}),
+      ...(renewDurationMode === 'plan' && addonDays > 0 ? { extraDays: addonDays } : {}),
       ...(renewDurationMode === 'endDate' ? { customDates: true } : {}),
       startDate: startStr,
       expiryDate: expiryStr,
@@ -2066,6 +2059,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                     setRenewAmount(base);
                     setRenewDiscount(disc);
                     setRenewDuration(tier?.durationMonths || 1);
+                    setRenewAddonMonths(0);
+                    setRenewAddonDays(0);
                     setRenewShiftId(selectedStudent.shiftId || p.shiftIds?.[0] || '');
                   }
                 };
@@ -2077,18 +2072,17 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   if (p && p.durationPricing && numDur > 0) {
                     const match = p.durationPricing.find(dp => dp.durationMonths === numDur);
                     if (match) {
-                      setRenewAmount(match.basePrice);
                       let disc = 0;
                       if (match.discountType === 'Percentage') disc = Math.round((match.basePrice * match.discountValue) / 100);
                       else if (match.discountType === 'Fixed') disc = match.discountValue;
                       setRenewDiscount(disc);
+                      applyPlanRenewPrice(numDur, renewAddonMonths, renewAddonDays, !!renewAlign);
                       return;
                     }
                   }
-                  // Authoritative calculation: getPlanBasePrice
                   if (p) {
-                    setRenewAmount(getPlanBasePrice(p, numDur));
                     setRenewDiscount(0);
+                    applyPlanRenewPrice(numDur || 1, renewAddonMonths, renewAddonDays, !!renewAlign);
                   } else {
                     setRenewAmount(0);
                   }
@@ -2117,17 +2111,11 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       onChange={(next) => {
                         setRenewDurationMode(next);
                         setRenewAlign(null);
-                        setRenewAlignExtra(0);
+                        setRenewAddonMonths(0);
+                        setRenewAddonDays(0);
                         if (next === 'plan') {
                           const p = validRenewalPlans.find(plan => plan.id === renewPlanId);
                           handleDurationChange(renewDuration || getPlanDefaultDuration(p) || 1);
-                        } else if (next === 'builder') {
-                          const months = Math.max(0, parseInt(renewDuration, 10) || 1);
-                          setRenewBuilderMonths(months);
-                          setRenewBuilderDays(0);
-                          setRenewPrimaryUnit('months');
-                          setRenewSecondLine(false);
-                          applyBuilderRenewPrice(months, 0, false);
                         } else {
                           const start = calculateRenewalStartDate(selectedStudent?.expiryDate, renewPaidOn);
                           const end = periodEndDate(start, 1, { anchorDay: Number(String(start).slice(8, 10)) || undefined });
@@ -2137,24 +2125,48 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       }}
                     />
                   </div>
-                  {renewDurationMode === 'builder' && (
-                    <div className="form-group">
-                      <label className="form-label">Duration</label>
-                      <DurationEntry
-                        idPrefix="renew-builder"
-                        months={renewBuilderMonths}
-                        days={renewBuilderDays}
-                        primaryUnit={renewPrimaryUnit}
-                        secondLine={renewSecondLine}
-                        onChange={({ months, days, primaryUnit, secondLine }) => {
-                          setRenewBuilderMonths(months);
-                          setRenewBuilderDays(days);
-                          setRenewPrimaryUnit(primaryUnit);
-                          setRenewSecondLine(secondLine);
-                          applyBuilderRenewPrice(months, days);
-                        }}
-                      />
-                    </div>
+                  {renewDurationMode === 'plan' && (
+                    <>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                        <div className="form-group">
+                          <label className="form-label">Duration ({durationUnitWord(planPricingUnit(validRenewalPlans.find(p => p.id === renewPlanId)))})</label>
+                          <NumericInput
+                            className="form-input manual-duration-input"
+                            value={renewDuration}
+                            onChange={(e) => handleDurationChange(e.target.value)}
+                            min={1}
+                            style={{
+                              minWidth: '140px',
+                              maxWidth: '100%',
+                              padding: '10px 14px',
+                              fontSize: '16px',
+                              fontWeight: 600,
+                              borderRadius: '6px'
+                            }}
+                          />
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">Shift</label>
+                          <select className="form-select" value={renewShiftId} onChange={(e) => setRenewShiftId(e.target.value)}>
+                            <option value="">Linked to Plan</option>
+                            {shifts.map(sh => <option key={sh.id} value={sh.id}>{sh.name}</option>)}
+                          </select>
+                        </div>
+                      </div>
+                      <div className="addon-section">
+                        <div className="addon-section-label">Add-on</div>
+                        <DurationEntry
+                          idPrefix="renew-addon"
+                          months={renewAddonMonths}
+                          days={renewAddonDays}
+                          onChange={({ months, days }) => {
+                            setRenewAddonMonths(months);
+                            setRenewAddonDays(days);
+                            applyPlanRenewPrice(renewDuration, months, days);
+                          }}
+                        />
+                      </div>
+                    </>
                   )}
                   {renewDurationMode === 'endDate' && (() => {
                     const start = calculateRenewalStartDate(selectedStudent?.expiryDate, renewPaidOn);
@@ -2182,25 +2194,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       </div>
                     );
                   })()}
-                  {renewDurationMode === 'plan' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
-                    <div className="form-group">
-                      <label className="form-label">Duration ({durationUnitWord(planPricingUnit(validRenewalPlans.find(p => p.id === renewPlanId)))})</label>
-                      <NumericInput 
-                        className="form-input manual-duration-input" 
-                        value={renewDuration} 
-                        onChange={(e) => handleDurationChange(e.target.value)} 
-                        min={1} 
-                        style={{
-                          minWidth: '140px',
-                          maxWidth: '100%',
-                          padding: '10px 14px',
-                          fontSize: '16px',
-                          fontWeight: 600,
-                          borderRadius: '6px'
-                        }}
-                      />
-                    </div>
+                  {renewDurationMode === 'endDate' && (
                     <div className="form-group">
                       <label className="form-label">Shift</label>
                       <select className="form-select" value={renewShiftId} onChange={(e) => setRenewShiftId(e.target.value)}>
@@ -2208,92 +2202,114 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                         {shifts.map(sh => <option key={sh.id} value={sh.id}>{sh.name}</option>)}
                       </select>
                     </div>
-                    <div className="form-group">
-                      <label className="form-label">Method</label>
-                      <select
-                        className="form-select"
-                        value={renewPaymentMethod}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setRenewPaymentMethod(val);
-                          if (val === 'Split' && renewSplitBreakdown.length < 2) {
-                            setRenewSplitBreakdown([
-                              { method: 'UPI', amount: '', isManual: false },
-                              { method: 'Cash', amount: '', isManual: false }
-                            ]);
-                          }
-                        }}
-                      >
-                        <option value="">-- Method --</option>
-                        <option value="UPI">UPI / QR Code</option>
-                        <option value="Cash">Cash</option>
-                        <option value="Card">Debit / Credit Card</option>
-                        <option value="Bank Transfer">Bank Transfer</option>
-                        <option value="Net Banking">Net banking</option>
-                        <option value="Cheque">Cheque</option>
-                        <option value="Split">Split Payment</option>
-                      </select>
-                    </div>
-                  </div>
                   )}
-                  {renewDurationMode !== 'plan' && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                      <div className="form-group">
-                        <label className="form-label">Shift</label>
-                        <select className="form-select" value={renewShiftId} onChange={(e) => setRenewShiftId(e.target.value)}>
-                          <option value="">Linked to Plan</option>
-                          {shifts.map(sh => <option key={sh.id} value={sh.id}>{sh.name}</option>)}
-                        </select>
+                  {renewDurationMode === 'plan' && (() => {
+                    const start = calculateRenewalStartDate(selectedStudent?.expiryDate, renewPaidOn);
+                    return (
+                      <div className="form-group" style={{ marginTop: '8px' }}>
+                        <label className="form-label">Period start</label>
+                        <input className="form-input" value={start} readOnly aria-label="Period start date" />
+                        <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '4px' }}>Day after the current expiry.</div>
                       </div>
-                      <div className="form-group">
-                        <label className="form-label">Method</label>
-                        <select
-                          className="form-select"
-                          value={renewPaymentMethod}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setRenewPaymentMethod(val);
-                            if (val === 'Split' && renewSplitBreakdown.length < 2) {
-                              setRenewSplitBreakdown([
-                                { method: 'UPI', amount: '', isManual: false },
-                                { method: 'Cash', amount: '', isManual: false }
-                              ]);
-                            }
-                          }}
-                        >
-                          <option value="">-- Method --</option>
-                          <option value="UPI">UPI / QR Code</option>
-                          <option value="Cash">Cash</option>
-                          <option value="Card">Debit / Credit Card</option>
-                          <option value="Bank Transfer">Bank Transfer</option>
-                          <option value="Net Banking">Net banking</option>
-                          <option value="Cheque">Cheque</option>
-                          <option value="Split">Split Payment</option>
-                        </select>
+                    );
+                  })()}
+                  {(() => {
+                    if (renewDurationMode === 'endDate' || cycleCfg.mode === 'ANNIVERSARY' || !selectedStudent?.expiryDate) return null;
+                    const plan = plans.find(p => p.id === renewPlanId);
+                    const monthly = monthlyFeeForPlan(plan);
+                    const quote = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, renewAlign ? renewAddonMonths : 0, renewAlign ? renewAddonDays : 0);
+                    if (!quote || quote.aligned) return null;
+                    return (
+                      <div data-testid="align-box" style={{ marginTop: '12px', fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px' }}>
+                        <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                          <input type="checkbox" checked={!!renewAlign} onChange={e => {
+                            if (e.target.checked) applyPlanRenewPrice(renewDuration, renewAddonMonths, renewAddonDays, true);
+                            else applyPlanRenewPrice(renewDuration, renewAddonMonths, renewAddonDays, false);
+                          }} />
+                          <span>
+                            {renewAlign
+                              ? ((renewAddonMonths > 0 || renewAddonDays > 0)
+                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap first, then the add-on. Service period: ${quote.start} to ${quote.end}. Leave unticked to keep this student's own dates.`
+                                : `Align to library cycle: charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after that. Leave unticked to keep this student's own dates.`)
+                              : `Align to library cycle: by default charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after the gap. Leave unticked to keep this student's own dates.`}
+                          </span>
+                        </label>
                       </div>
-                    </div>
-                  )}
-                  <ReferenceField mode={renewPaymentMethod} value={renewReferenceNo} onChange={setRenewReferenceNo} />
-                  <PaymentProofFields value={renewProofs} onChange={setRenewProofs} mode={proofMode} showRequiredError={renewProofError} />
+                    );
+                  })()}
                   {(() => {
                     const period = renewalPeriodForStudent(selectedStudent, renewPeriodOptions(plans.find(p => p.id === renewPlanId)));
+                    const plan = plans.find(p => p.id === renewPlanId);
+                    const monthly = monthlyFeeForPlan(plan);
+                    let quote = null;
+                    if (renewDurationMode === 'endDate' && period.start && period.end) {
+                      quote = customDatesQuote(monthly, period.start, period.end);
+                    } else if (renewAlign) {
+                      quote = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, renewAddonMonths, renewAddonDays);
+                    } else {
+                      const regular = Math.max(1, parseInt(renewDuration, 10) || 1);
+                      const opts = { cycle: cycleForPlan(plan) };
+                      quote = durationWithAddonQuote({
+                        monthlyFee: monthly,
+                        regularMonthAmount: getPlanBasePrice(plan, regular),
+                        start: period.start,
+                        regularMonths: regular,
+                        addonMonths: renewAddonMonths,
+                        addonDays: renewAddonDays,
+                        endForRegular: periodEndDate(period.start, regular, opts),
+                        endForTotalMonths: periodEndDate(period.start, regular + (parseInt(renewAddonMonths, 10) || 0), opts),
+                      });
+                    }
+                    const text = formatPriceBreakdown(quote);
                     const longGap = isMoreThanOneMonthLate(selectedStudent.expiryDate, renewPaidOn);
                     return (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
-                        <div className="form-group" style={{ marginBottom: 0 }}>
-                          <label className="form-label">Payment date</label>
-                          <DateField
-                      className="form-input"
-                      aria-label="Payment date"
-                      value={renewPaidOn}
-                      max={todayStr}
-                      min={addDays(todayStr, -60)}
-                      onChange={(next) => {
-                        setRenewPaidOn(next);
-                        setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
-                      }}
-                    />
-                          <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>The day the student paid. This can be earlier than the new period.</span>
+                        <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px' }}>
+                          Service period: <strong>{period.start}</strong> to <strong>{period.end}</strong>
+                          {text ? <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div> : null}
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }} className="renew-pay-grid">
+                          <div className="form-group" style={{ marginBottom: 0 }}>
+                            <label className="form-label">Payment date</label>
+                            <DateField
+                              className="form-input"
+                              aria-label="Payment date"
+                              value={renewPaidOn}
+                              max={todayStr}
+                              min={addDays(todayStr, -60)}
+                              onChange={(next) => {
+                                setRenewPaidOn(next);
+                                setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
+                              }}
+                            />
+                            <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>The day the student paid. This can be earlier than the new period.</span>
+                          </div>
+                          <div className="form-group" style={{ marginBottom: 0 }}>
+                            <label className="form-label">Payment Method *</label>
+                            <select
+                              className="form-select"
+                              value={renewPaymentMethod}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setRenewPaymentMethod(val);
+                                if (val === 'Split' && renewSplitBreakdown.length < 2) {
+                                  setRenewSplitBreakdown([
+                                    { method: 'UPI', amount: '', isManual: false },
+                                    { method: 'Cash', amount: '', isManual: false }
+                                  ]);
+                                }
+                              }}
+                            >
+                              <option value="">-- Method --</option>
+                              <option value="UPI">UPI / QR Code</option>
+                              <option value="Cash">Cash</option>
+                              <option value="Card">Debit / Credit Card</option>
+                              <option value="Bank Transfer">Bank Transfer</option>
+                              <option value="Net Banking">Net banking</option>
+                              <option value="Cheque">Cheque</option>
+                              <option value="Split">Split Payment</option>
+                            </select>
+                          </div>
                         </div>
                         {longGap && (
                           <fieldset style={{ border: '1px solid var(--border-light)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -2308,42 +2324,20 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                             </label>
                             {renewChoice === 'fresh' && (
                               <DateField
-                          className="form-input"
-                          aria-label="Start fresh from chosen date"
-                          value={renewFreshStart}
-                          max={joiningDateMax(todayStr)}
-                          onChange={setRenewFreshStart}
-                        />
+                                className="form-input"
+                                aria-label="Start fresh from chosen date"
+                                value={renewFreshStart}
+                                max={joiningDateMax(todayStr)}
+                                onChange={setRenewFreshStart}
+                              />
                             )}
                           </fieldset>
                         )}
-                        <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px' }}>
-                          Service period: <strong>{period.start}</strong> to <strong>{period.end}</strong>
-                          {renewDurationMode !== 'plan' && (() => {
-                            const plan = plans.find(p => p.id === renewPlanId);
-                            const monthly = monthlyFeeForPlan(plan);
-                            let quote = null;
-                            if (renewDurationMode === 'endDate' && period.start && period.end) {
-                              quote = customDatesQuote(monthly, period.start, period.end);
-                            } else if (renewDurationMode === 'builder') {
-                              quote = renewAlign
-                                ? alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, renewBuilderMonths, renewBuilderDays)
-                                : unalignedDurationQuote({
-                                    monthlyFee: monthly,
-                                    monthAmount: getPlanBasePrice(plan, renewBuilderMonths),
-                                    start: period.start,
-                                    months: renewBuilderMonths,
-                                    extraDays: renewBuilderDays,
-                                    endForMonths: renewBuilderMonths > 0 ? periodEndWithExtraDays(period.start, renewBuilderMonths, 0, { cycle: cycleForPlan(plan) }) : null,
-                                  });
-                            }
-                            const text = formatPriceBreakdown(quote);
-                            return text ? <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div> : null;
-                          })()}
-                        </div>
                       </div>
                     );
                   })()}
+                  <ReferenceField mode={renewPaymentMethod} value={renewReferenceNo} onChange={setRenewReferenceNo} />
+                  <PaymentProofFields value={renewProofs} onChange={setRenewProofs} mode={proofMode} showRequiredError={renewProofError} />
                   {renewPaymentMethod === 'Split' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '16px', background: '#f8fafc', padding: '16px', borderRadius: '8px' }}>
                       <label className="form-label" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Split Breakdown</label>
@@ -2412,79 +2406,6 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       </button>
                     </div>
                   )}
-                  {(() => {
-                    if (renewDurationMode === 'endDate' || cycleCfg.mode === 'ANNIVERSARY' || !selectedStudent?.expiryDate) return null;
-                    const plan = plans.find(p => p.id === renewPlanId);
-                    const monthly = renewDurationMode === 'builder'
-                      ? (renewAlign ? renewAlign.baseSuggested : monthlyFeeForPlan(plan))
-                      : (renewAlign ? renewAlign.baseSuggested : Number(renewSuggested)) / Math.max(1, Number(renewDuration) || 1);
-                    const quote = alignedRenewalQuote(
-                      monthly,
-                      selectedStudent.expiryDate,
-                      cycleCfg,
-                      renewAlign
-                        ? (renewDurationMode === 'builder' ? renewBuilderMonths : renewAlignExtra)
-                        : 0,
-                      renewAlign && renewDurationMode === 'builder' ? renewBuilderDays : 0,
-                    );
-                    if (!quote || quote.aligned) return null;
-                    const applyQuote = (extra) => {
-                      const next = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, extra);
-                      if (!next) return;
-                      setRenewAlignExtra(extra);
-                      setRenewAmountRaw(next.amount);
-                      setRenewSuggested(next.amount);
-                      setRenewAlign({ ...next, baseSuggested: monthly });
-                    };
-                    return (
-                      <div data-testid="align-box" style={{ marginTop: '16px', fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px' }}>
-                        <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
-                          <input type="checkbox" checked={!!renewAlign} onChange={e => {
-                            if (e.target.checked) {
-                              if (renewDurationMode === 'builder') applyBuilderRenewPrice(renewBuilderMonths, renewBuilderDays, true);
-                              else applyQuote(0);
-                            } else if (renewDurationMode === 'builder') {
-                              setRenewAlign(null);
-                              setRenewAlignExtra(0);
-                              applyBuilderRenewPrice(renewBuilderMonths, renewBuilderDays, false);
-                            } else {
-                              const base = renewAlign.baseSuggested;
-                              setRenewAmountRaw(base);
-                              setRenewSuggested(base);
-                              setRenewAlign(null);
-                              setRenewAlignExtra(0);
-                            }
-                          }} />
-                          <span>
-                            {renewAlign
-                              ? (renewAlignExtra > 0
-                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap of ${quote.days} of ${quote.totalDays} days (₹${quote.amount - quote.extraMonths * quote.monthly}) for ${quote.from} to ${quote.to}, plus ${quote.extraMonths} month${quote.extraMonths === 1 ? '' : 's'} (₹${(quote.extraMonths * quote.monthly).toLocaleString()}). Service period: ${quote.start} to ${quote.end}. Leave unticked to keep this student's own dates.`
-                                : `Align to library cycle: charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. Add months below if you also want a full period after that. Leave unticked to keep this student's own dates.`)
-                              : `Align to library cycle: by default charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. You can add months after ticking this. Leave unticked to keep this student's own dates.`}
-                          </span>
-                        </label>
-                        {renewAlign && renewDurationMode === 'plan' && (
-                          <div className="form-group" style={{ margin: '10px 0 0 26px' }}>
-                            <label className="form-label" htmlFor="renew-align-extra">Add months</label>
-                            <NumericInput
-                              id="renew-align-extra"
-                              className="form-input"
-                              data-testid="align-extra-months"
-                              value={renewAlignExtra}
-                              min={0}
-                              onChange={(e) => {
-                                const extra = Math.max(0, parseInt(e.target.value, 10) || 0);
-                                applyQuote(extra);
-                              }}
-                            />
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                              0 keeps only the gap to the cycle end. 1 adds one full month after that.
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
                   <div className="renew-price-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: '16px', marginTop: '16px' }}>
                     <div className="form-group"><label className="form-label">Price (₹)</label><NumericInput className="form-input" value={renewAmount} readOnly={!canEditAmount} title={canEditAmount ? undefined : 'You do not have permission to change amounts'} onChange={(e) => canEditAmount && setRenewAmountRaw(Number(e.target.value))} /></div>
                     <div className="form-group"><label className="form-label">Discount (₹)</label><NumericInput className="form-input" value={renewDiscount} onChange={(e) => setRenewDiscount(Number(e.target.value))} /></div>

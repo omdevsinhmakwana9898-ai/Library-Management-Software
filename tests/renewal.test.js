@@ -4,7 +4,7 @@ import {
   applyRenewalToStudent, calculateRenewalStartDate, isMoreThanOneMonthLate,
   joiningDateMax, periodEndDate, periodEndWithExtraDays, renewalPeriodForStudent, validateJoiningDate, validatePaidOn,
 } from '../src/utils/dateUtils.js';
-import { addMonthsAnchored, effectiveCycleConfig, alignedRenewalQuote, unalignedDurationQuote, customDatesQuote } from '../src/utils/billingCycle.js';
+import { addMonthsAnchored, effectiveCycleConfig, alignedRenewalQuote, unalignedDurationQuote, customDatesQuote, durationWithAddonQuote, formatPriceBreakdown } from '../src/utils/billingCycle.js';
 
 const nov = { expiryDate: '2026-11-30', joinedDate: '2026-11-01', billingAnchorDay: 1 };
 
@@ -301,6 +301,37 @@ test('regular admission 1, 2 and 3 month periods are unchanged', () => {
   assert.equal(periodEndDate('2027-01-31', 1, { anchorDay: 31 }), '2027-02-27');
   assert.equal(periodEndDate('2027-01-31', 2, { anchorDay: 31 }), '2027-03-30');
   assert.equal(periodEndDate('2027-01-31', 3, { anchorDay: 31 }), '2027-04-29');
+});
+
+
+test('regular 1 month + add-on 1 month + 4 days from 1 Dec is 1 Dec-4 Feb, 4286', () => {
+  const student = { expiryDate: '2026-11-30', billingAnchorDay: 1, joinedDate: '2026-11-01' };
+  const period = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 2, extraDays: 4 });
+  assert.deepEqual([period.start, period.end], ['2026-12-01', '2027-02-04']);
+  const quote = durationWithAddonQuote({
+    monthlyFee: 2000,
+    regularMonthAmount: 2000,
+    start: '2026-12-01',
+    regularMonths: 1,
+    addonMonths: 1,
+    addonDays: 4,
+    endForRegular: '2026-12-31',
+    endForTotalMonths: '2027-01-31',
+  });
+  assert.equal(quote.end, '2027-02-04');
+  assert.equal(quote.amount, Math.round(4000 + (4 * 2000) / 28));
+  assert.equal(quote.amount, 4286);
+  const text = formatPriceBreakdown(quote);
+  assert.match(text, /₹2,000 for 1 month \(2026-12-01 to 2026-12-31\)/);
+  assert.match(text, /₹2,000 for 1 add-on month \(2027-01-01 to 2027-01-31\)/);
+  assert.match(text, /₹286 for 4 days \(2027-02-01 to 2027-02-04\)/);
+  const saved = applyRenewalToStudent(
+    student,
+    { startDate: period.start, endDate: period.end, durationMonths: 1, extraDays: 4, addonMonths: 1 },
+    { amount: quote.amount },
+    { billingAnchorDay: period.billingAnchorDay },
+  );
+  assert.equal(saved.expiryDate, '2027-02-04');
 });
 
 test('a regular 1/2/3 month period is the same whether extra days are omitted or zero', () => {

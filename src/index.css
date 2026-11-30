@@ -1486,13 +1486,16 @@ html[data-theme="dark"] body { background: var(--bg-main); color: var(--text-pri
 html[data-theme="dark"] .btn-primary { color: #1c1917; }
 html[data-theme="dark"] #session-bar { background: #1c1917 !important; color: #fafaf9 !important; }
 
-/* Duration entry (months/days + custom dates) */
+/* Duration add-on (Add months / Add days, always visible) */
+.addon-section { margin-top: 10px; }
+.addon-section-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px; }
 .duration-entry { display: flex; flex-direction: column; gap: 8px; }
-.duration-entry-row { display: flex; gap: 8px; align-items: center; }
-.duration-entry-row .form-input { flex: 1 1 auto; min-width: 0; }
-.duration-entry-row .form-select { flex: 0 0 118px; width: 118px; }
-.duration-entry-add { align-self: flex-start; font-size: 12px; padding: 4px 8px; color: var(--brand-accent, #2563eb); }
+.duration-entry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.duration-entry-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .duration-entry-error { color: #ef4444; font-size: 11px; }
+@media (max-width: 360px) {
+  .duration-entry-grid { grid-template-columns: 1fr; }
+}
 .duration-mode-toggle { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .duration-mode-toggle label {
   display: inline-flex; align-items: center; gap: 6px;
@@ -1506,6 +1509,5 @@ html[data-theme="dark"] #session-bar { background: #1c1917 !important; color: #f
 .duration-mode-toggle input { margin: 0; }
 .quote-breakdown { font-size: 12px; color: var(--text-secondary); margin-top: 6px; line-height: 1.45; }
 @media (max-width: 400px) {
-  .duration-entry-row .form-select { flex-basis: 104px; width: 104px; }
   .duration-mode-toggle label { flex: 1 1 auto; justify-content: center; }
 }
