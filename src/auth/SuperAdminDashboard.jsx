@@ -10,6 +10,8 @@ import { useAuth } from './AuthContext';
 import { PlatformInsightsOverview, LibraryAnalytics } from './LibraryInsights';
 import { LibraryDirectory } from './LibraryDirectory';
 import { LibraryDetails } from './LibraryDetails';
+import { initHistory, navTab } from '../utils/appHistory';
+import { useHistoryLayer } from '../utils/useBackClose';
 import { CollectionDetails, inrMinor } from './CollectionDetails';
 import { PartnersAdmin } from './PartnersAdmin';
 import { SupportDesk } from './SupportDesk';
@@ -57,6 +59,48 @@ const Bars = ({ rows, label, value, color = '#111827', fmt = (v) => v }) => {
   );
 };
 
+
+function saScreen(view, insightNav, planDetailId) {
+  if (view === 'insights' && insightNav?.page === 'analytics') return 'insights-analytics';
+  if (view === 'insights' && insightNav?.page === 'details') return 'insights-details';
+  if (view === 'library-plans' && planDetailId) return 'library-plans-details';
+  return view;
+}
+
+function saPayload(view, insightNav, planDetailId) {
+  if (view === 'insights' && insightNav) return insightNav;
+  if (view === 'library-plans' && planDetailId) return { planDetailId };
+  return undefined;
+}
+
+function applySaScreen(tab, payload, { setView, viewRef, setInsightNav, setPlanDetailId }) {
+  if (tab === 'insights-details') {
+    viewRef.current = 'insights';
+    setView('insights');
+    setInsightNav(payload && payload.page ? payload : { page: 'details', libraryId: payload?.libraryId });
+    setPlanDetailId(null);
+    return;
+  }
+  if (tab === 'insights-analytics') {
+    viewRef.current = 'insights';
+    setView('insights');
+    setInsightNav(payload && payload.page ? payload : { page: 'analytics', libraryId: payload?.libraryId, name: payload?.name });
+    setPlanDetailId(null);
+    return;
+  }
+  if (tab === 'library-plans-details') {
+    viewRef.current = 'library-plans';
+    setView('library-plans');
+    setPlanDetailId(payload?.planDetailId || null);
+    return;
+  }
+  viewRef.current = tab;
+  setView(tab);
+  if (tab !== 'insights') setInsightNav(null);
+  else if (!payload) setInsightNav(null);
+  if (tab !== 'library-plans') setPlanDetailId(null);
+}
+
 export function SuperAdminDashboard({ onOpenLibrary }) {
   const { user, logout } = useAuth();
   const [libraries, setLibraries] = useState([]);
@@ -81,6 +125,20 @@ export function SuperAdminDashboard({ onOpenLibrary }) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [resetFor, setResetFor] = useState(null);
+  useHistoryLayer(createOpen, setCreateOpen);
+  useHistoryLayer(inviteFor, setInviteFor);
+  useHistoryLayer(deleteFor, setDeleteFor);
+  useHistoryLayer(resetFor, setResetFor);
+
+  useEffect(() => initHistory(
+    saScreen(view, insightNav, planDetailId),
+    (tab, payload) => applySaScreen(tab, payload, { setView, viewRef, setInsightNav, setPlanDetailId }),
+    { scope: 'sa' },
+  ), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    navTab(saScreen(view, insightNav, planDetailId), saPayload(view, insightNav, planDetailId));
+  }, [view, insightNav, planDetailId]);
+
   const nameOk = !!deleteFor && confirmNameMatches(deleteName, deleteFor.name);
   const confirmDelete = async (e) => {
     e.preventDefault();

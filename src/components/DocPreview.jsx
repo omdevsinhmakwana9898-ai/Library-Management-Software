@@ -1,11 +1,9 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { X, RotateCcw, Trash2 } from 'lucide-react';
-import { useBackClose } from '../utils/useBackClose';
 
 // Issue #3: full-screen preview of a picked or captured file, with Retake and Remove.
 export const DocPreview = ({ src, name, fileType, onClose, onRemove, onRetake }) => {
-  useBackClose(true, onClose);
   const isPdf = (fileType || '').includes('pdf') || (src || '').startsWith('data:application/pdf');
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Document preview" onClick={onClose}

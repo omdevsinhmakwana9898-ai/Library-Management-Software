@@ -1,10 +1,8 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { useBackClose } from '../utils/useBackClose';
 
 /** Same overlay / panel as the owner app's New Student modal. Closes on Esc, backdrop, or X. */
 export function SaModal({ open, title, onClose, children, maxWidth = 640 }) {
-  useBackClose(!!open, onClose);
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };

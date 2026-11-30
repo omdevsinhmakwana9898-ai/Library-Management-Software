@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useStudentPhoto } from '../utils/useStudentPhoto';
 import { findPhotoDoc } from '../utils/studentPhoto';
-import { useBackClose } from '../utils/useBackClose';
 
 // Small round photo. Renders nothing when the student has no real photo.
 export function StudentPhotoThumb({ student, onOpen, size = 32 }) {
@@ -29,7 +28,6 @@ export function StudentPhotoThumb({ student, onOpen, size = 32 }) {
 
 // Large photo. Sits above the student profile (z-index 1200).
 export function StudentPhotoLightbox({ src, name, onClose }) {
-  useBackClose(Boolean(src), onClose);
   useEffect(() => {
     if (!src) return undefined;
     const onKey = (e) => {

@@ -26,7 +26,7 @@ import { getSubscriptionStatus, joiningDateMax, validateJoiningDate, validatePai
 import { getDocumentBlob, deleteDocumentBlob, saveDocumentBlobNow } from '../utils/idbStorage';
 import { uploadAttachmentFile, makeAttachmentKey, isPdfAttachment } from '../utils/attachmentUpload';
 import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments } from '../utils/studentDocuments';
-import { useBackClose } from '../utils/useBackClose';
+import { useHistoryLayer } from '../utils/useBackClose';
 import { useStudentPhoto } from '../utils/useStudentPhoto';
 import { StudentPhotoThumb, StudentPhotoLightbox } from './StudentPhotoThumb';
 import { getCanonicalShifts, matchesShiftFilter, isShiftInPlan, resolveCanonicalShift, normalizeShiftName } from '../utils/shiftUtils';
@@ -391,13 +391,16 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const [extendReason, setExtendReason] = useState('Payment extension granted');
   const [isEditStudentModalOpen, setIsEditStudentModalOpen] = useState(false);
   // Issue #1: Back closes the top modal first.
-  useBackClose(isRenewModalOpen, () => setIsRenewModalOpen(false));
-  useBackClose(isSeatModalOpen, () => setIsSeatModalOpen(false));
-  useBackClose(isExtendModalOpen, () => setIsExtendModalOpen(false));
-  useBackClose(isEditStudentModalOpen, () => setIsEditStudentModalOpen(false));
-  useBackClose(isBulkRenewModalOpen, () => setIsBulkRenewModalOpen(false));
-  useBackClose(!!waTargets, () => setWaTargets(null));
-  useBackClose(!!previewDoc, () => setPreviewDoc(null));
+  useHistoryLayer(isRenewModalOpen, setIsRenewModalOpen);
+  useHistoryLayer(isSeatModalOpen, setIsSeatModalOpen);
+  useHistoryLayer(isExtendModalOpen, setIsExtendModalOpen);
+  useHistoryLayer(isEditStudentModalOpen, setIsEditStudentModalOpen);
+  useHistoryLayer(isBulkRenewModalOpen, setIsBulkRenewModalOpen);
+  useHistoryLayer(waTargets, setWaTargets);
+  useHistoryLayer(previewDoc, setPreviewDoc);
+  useHistoryLayer(photoLightbox, setPhotoLightbox);
+  useHistoryLayer(isShiftModalOpen, setIsShiftModalOpen);
+  useHistoryLayer(isExcelViewOpen, setIsExcelViewOpen);
 
   // Sync initial relocate values
   useEffect(() => {

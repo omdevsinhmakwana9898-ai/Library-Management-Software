@@ -1,11 +1,25 @@
-// Issue #1: browser Back/Forward step through library screens; Back closes an open modal first.
-// No router: each screen change pushes a history entry like "#/students".
-// State shape: { libos: 1, idx, tab, modal?, dup? }
+// Browser Back/Forward step through library (and Super Admin) screens.
+// Back closes an open modal/detail first. Closing one from its X/cancel pops
+// that history entry (like Back), so the next Back goes to the screen before
+// it, and Forward can reopen it. No duplicate entries are left behind.
+//
+// A Super Admin (or partner) opening a library starts a nested session on top
+// of the panel they came from, without a first-screen guard, so Back leaves
+// the library one step at a time (library profile, then the list, and so on).
+// Owner/staff logins still have a guard on the first screen.
 const w = typeof window !== 'undefined' ? window : null;
 let cur = { idx: 0, tab: null };
 let modalStack = [];
 let tabListener = null;
+let leaveHandler = null;
+let scope = 'app';
+let sessionStack = [];
+let hostIdx = null;
+let listening = false;
 let nextId = 1;
+let poppingUiId = null;
+let pendingAdoptId = null;
+const modalRegistry = new Map();
 
 function ticketFromHash(hash) {
   try {
@@ -17,78 +31,200 @@ function ticketFromHash(hash) {
 
 const url = (tab) => {
   const id = ticketFromHash(w.location.hash);
-  // Keep a ticket id on the profile/support hash so Contact Us can open that chat.
   const extra = id && (tab === 'profile' || tab === 'support') ? `&ticket=${encodeURIComponent(id)}` : '';
   return `${w.location.pathname}${w.location.search}#/${tab}${extra}`;
 };
 
 export const TAB_FROM_HASH = () => {
-  const m = w && /^#\/([a-z-]+)(?:[?&#].*)?$/.exec(w.location.hash || '');
+  const m = w && /^#\/([a-z0-9-]+)(?:[?&#].*)?$/.exec(w.location.hash || '');
   return m ? m[1] : null;
 };
 
-export function initHistory(tab, onTab) {
+function samePayload(a, b) {
+  if (a === b) return true;
+  if (a == null && b == null) return true;
+  try { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); } catch { return false; }
+}
+
+function currentFromState(s) {
+  if (!s?.libos) return { idx: 0, tab: null };
+  return { idx: s.idx, tab: s.tab, payload: s.payload, dup: !!s.dup };
+}
+
+function restoreSession(prev) {
+  tabListener = prev.tabListener;
+  leaveHandler = prev.leaveHandler;
+  modalStack = prev.modalStack;
+  scope = prev.scope;
+  hostIdx = prev.hostIdx;
+  const s = w?.history?.state;
+  if (s?.libos) cur = currentFromState(s);
+  else cur = prev.cur;
+}
+
+function historyState(extra = {}) {
+  const st = { libos: 1, idx: cur.idx, tab: cur.tab, payload: cur.payload, scope, ...extra };
+  if (hostIdx != null) st.hostIdx = hostIdx;
+  return st;
+}
+
+export function initHistory(tab, onTab, { onLeave = null, scope: nextScope = 'app' } = {}) {
   if (!w) return () => {};
+  sessionStack.push({
+    tabListener,
+    leaveHandler,
+    cur,
+    modalStack,
+    scope,
+    hostIdx,
+  });
   tabListener = onTab;
+  leaveHandler = onLeave || null;
+  scope = nextScope;
   modalStack = [];
-  // A guard entry under the first screen catches Back there (even when the page
-  // before it is another site), so the library is never left by accident.
-  if (w.history.state?.libos && w.history.state.idx > 0) {
-    cur = { idx: w.history.state.idx, tab };       // reload: keep the existing entries
-    w.history.replaceState({ ...w.history.state, tab, modal: undefined }, '', url(tab));
+  pendingAdoptId = null;
+  poppingUiId = null;
+
+  const existing = w.history.state;
+  if (onLeave) {
+    if (existing?.libos && existing.scope === nextScope && existing.idx > 0) {
+      hostIdx = existing.hostIdx ?? hostIdx;
+      cur = { idx: existing.idx, tab, payload: existing.payload };
+      w.history.replaceState({ ...existing, tab, modal: undefined, scope: nextScope, hostIdx }, '', url(tab));
+    } else {
+      hostIdx = (existing?.libos && Number.isFinite(existing.idx)) ? existing.idx : 0;
+      cur = { idx: hostIdx + 1, tab };
+      w.history.pushState(historyState(), '', url(tab));
+    }
+  } else if (existing?.libos && existing.idx > 0 && existing.scope === nextScope) {
+    hostIdx = existing.hostIdx ?? hostIdx;
+    cur = { idx: existing.idx, tab, payload: existing.payload };
+    w.history.replaceState({ ...existing, tab, modal: undefined, scope: nextScope, hostIdx }, '', url(tab));
   } else {
-    w.history.replaceState({ libos: 1, idx: 0, tab, guard: true }, '', url(tab));
+    hostIdx = null;
+    w.history.replaceState({ libos: 1, idx: 0, tab, guard: true, scope: nextScope }, '', url(tab));
     cur = { idx: 1, tab };
-    w.history.pushState({ libos: 1, idx: 1, tab }, '', url(tab));
+    w.history.pushState({ libos: 1, idx: 1, tab, scope: nextScope }, '', url(tab));
   }
-  w.addEventListener('popstate', onPop);
-  return () => { w.removeEventListener('popstate', onPop); tabListener = null; };
-}
-
-export function navTab(tab) {
-  if (!w || !tabListener || tab === cur.tab) return;
-  cur = { idx: cur.idx + 1, tab };
-  w.history.pushState({ libos: 1, idx: cur.idx, tab }, '', url(tab));
-}
-
-export function pushModal(onClose) {
-  if (!w || !tabListener) return () => {};
-  const id = nextId++;
-  cur = { ...cur, idx: cur.idx + 1 };
-  w.history.pushState({ libos: 1, idx: cur.idx, tab: cur.tab, modal: id }, '', url(cur.tab));
-  modalStack.push({ id, onClose });
-  // Closed from the UI: drop it from the stack and mark its entry as a duplicate to skip later.
+  if (!listening) {
+    w.addEventListener('popstate', onPop);
+    listening = true;
+  }
   return () => {
-    const i = modalStack.findIndex(m => m.id === id);
-    if (i === -1) return;
-    modalStack.splice(i, 1);
-    const s = w.history.state;
-    if (s?.libos && s.modal === id) { w.history.replaceState({ ...s, modal: undefined, dup: true }, '', url(s.tab)); cur = { ...cur, dup: true }; }
+    const prev = sessionStack.pop();
+    if (prev && (prev.tabListener || prev.leaveHandler || sessionStack.length)) {
+      restoreSession(prev);
+    } else {
+      tabListener = null;
+      leaveHandler = null;
+      if (listening) {
+        w.removeEventListener('popstate', onPop);
+        listening = false;
+      }
+    }
   };
+}
+
+export function navTab(tab, payload) {
+  if (!w || !tabListener || (tab === cur.tab && samePayload(payload, cur.payload))) return;
+  cur = { idx: cur.idx + 1, tab, payload };
+  w.history.pushState(historyState(), '', url(tab));
+}
+
+export function pushModal(onCloseOrOpts) {
+  if (!w || !tabListener) return () => {};
+  const opts = typeof onCloseOrOpts === 'function' ? { onClose: onCloseOrOpts } : (onCloseOrOpts || {});
+  if (pendingAdoptId != null) {
+    const id = pendingAdoptId;
+    pendingAdoptId = null;
+    const rec = modalRegistry.get(id) || { id, onClose: opts.onClose, onReopen: opts.onReopen };
+    rec.onClose = opts.onClose || rec.onClose;
+    rec.onReopen = opts.onReopen || rec.onReopen;
+    modalRegistry.set(id, rec);
+    if (!modalStack.some((m) => m.id === id)) modalStack.push(rec);
+    return () => releaseModal(id);
+  }
+  const id = nextId++;
+  const rec = { id, onClose: opts.onClose, onReopen: opts.onReopen };
+  cur = { ...cur, idx: cur.idx + 1 };
+  w.history.pushState(historyState({ modal: id }), '', url(cur.tab));
+  modalStack.push(rec);
+  modalRegistry.set(id, rec);
+  return () => releaseModal(id);
+}
+
+function releaseModal(id) {
+  const i = modalStack.findIndex((m) => m.id === id);
+  if (i === -1) return;
+  modalStack.splice(i, 1);
+  const s = w.history.state;
+  if (s?.libos && s.modal === id) {
+    poppingUiId = id;
+    w.history.back();
+  }
 }
 
 function onPop(e) {
   const s = e.state;
-  if (!s?.libos || s.guard) {
-    // Back from the first screen would leave the library (old login/landing entry).
-    // Stay in the app: signing out is a separate, deliberate action.
-    if (tabListener) { w.history.forward(); w.dispatchEvent(new CustomEvent('libos:back-at-start')); }
+
+  if (poppingUiId != null) {
+    poppingUiId = null;
+    cur = currentFromState(s);
+    if (tabListener) tabListener(s?.tab, s?.payload);
     return;
   }
+
+  if (leaveHandler && (!s?.libos || s.scope !== scope)) {
+    const leave = leaveHandler;
+    leave();
+    return;
+  }
+
+  if (!s?.libos || s.guard) {
+    if (tabListener) {
+      w.history.forward();
+      w.dispatchEvent(new CustomEvent('libos:back-at-start'));
+    }
+    return;
+  }
+
   const back = s.idx < cur.idx;
-  const from = cur;
-  cur = { idx: s.idx, tab: s.tab, dup: !!s.dup };
+  cur = currentFromState(s);
+
+  if (!back && s.modal) {
+    const rec = modalRegistry.get(s.modal);
+    if (rec) {
+      pendingAdoptId = s.modal;
+      if (!modalStack.some((m) => m.id === rec.id)) modalStack.push(rec);
+      try { rec.onReopen?.(); } catch { /* ignore */ }
+    }
+    if (tabListener) tabListener(s.tab, s.payload);
+    return;
+  }
+
   if (back && modalStack.length) {
     const top = modalStack.pop();
-    try { top.onClose(); } catch { /* ignore */ }
-    if (tabListener) tabListener(s.tab);
+    try { top.onClose?.(); } catch { /* ignore */ }
+    if (tabListener) tabListener(s.tab, s.payload);
     return;
   }
-  if (tabListener) tabListener(s.tab);
-  // Leaving a closed-modal entry backwards onto the same screen: keep going to the previous screen.
-  if (back && from.dup && !s.dup && !s.modal && s.tab === from.tab) { w.history.back(); return; }
-  // Entries left behind by closed modals are skipped in the same direction.
-  if (s.dup || s.modal) { if (back) w.history.back(); else w.history.forward(); }
+
+  if (tabListener) tabListener(s.tab, s.payload);
 }
 
-export const _test = { get cur() { return cur; }, get modals() { return modalStack.length; } };
+
+// Pop a nested library session back to the Super Admin / partner screen it
+// was opened from (the library profile, not the business dashboard). Used by
+// the SessionBar "All libraries" button so the history stack stays in sync.
+export function leaveNested() {
+  if (!w || !leaveHandler) return false;
+  const steps = Math.max(1, cur.idx - (hostIdx ?? 0));
+  w.history.go(-steps);
+  return true;
+}
+
+export const _test = {
+  get cur() { return cur; },
+  get modals() { return modalStack.length; },
+  get scope() { return scope; },
+};

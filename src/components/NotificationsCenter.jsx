@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useHistoryLayer } from '../utils/useBackClose';
 import toast from 'react-hot-toast';
 import { Bell, AlertTriangle, CheckCircle2, RefreshCw, Paperclip, Plus, X } from 'lucide-react';
 import { api } from '../utils/api';
@@ -64,6 +65,7 @@ const NoticeForm = ({ onDone }) => {
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(null); // { key, file }
   const [previewUrl, setPreviewUrl] = useState(null);
+  useHistoryLayer(preview, setPreview);
   // Stable across retries: the server returns the existing notice instead of creating duplicates.
   const clientRequestId = useRef(newRequestId());
   const nextKey = useRef(0);

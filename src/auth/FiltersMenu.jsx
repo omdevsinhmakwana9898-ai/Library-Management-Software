@@ -67,7 +67,7 @@ export function FiltersMenu({
   };
   const closeRef = useRef(close);
   closeRef.current = close;
-  useBackClose(open, close);
+  useBackClose(open, close, () => setOpen(true));
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') closeRef.current(); };
