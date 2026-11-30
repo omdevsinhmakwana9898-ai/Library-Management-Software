@@ -11,7 +11,7 @@ import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
 import { DateField } from '../DateField';
 import { joiningDateMax, periodEndDate, periodEndWithExtraDays, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
-import { effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, durationWithAddonQuote, customDatesQuote, formatPriceBreakdown, addDays } from '../../utils/billingCycle';
+import { cycleConfig, effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, durationWithAddonQuote, customDatesQuote, formatPriceBreakdown, addDays } from '../../utils/billingCycle';
 import { DurationEntry, DurationModeToggle } from '../DurationEntry';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
 import { api } from '../../utils/api';
@@ -574,7 +574,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       seatNo: isFixed ? seatNo : 'Non-Fixed Seat',
       durationMonths: admitDurationMode === 'plan'
         ? Number(durationMonths)
-        : (customDatesQuote(monthlyFee, todayFormatted, calculatedExpiry)?.months || 0),
+        : (customDatesQuote(monthlyFee, todayFormatted, calculatedExpiry, cycleConfig(settings))?.months || 0),
       ...(admitDurationMode === 'plan' && addonMonths > 0 ? { addonMonths } : {}),
       ...(admitDurationMode === 'plan' && addonDays > 0 ? { extraDays: addonDays } : {}),
       amountPaid: proRatedPayload ? proRatedPayload.amount : Number(baseAmount),
@@ -654,7 +654,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const applyEndDateAdmitPrice = (end) => {
     const start = joiningDate || todayStr;
     if (!end || end < start) return;
-    const q = customDatesQuote(monthlyFeeForAdmitPlan(), start, end);
+    const q = customDatesQuote(monthlyFeeForAdmitPlan(), start, end, cycleConfig(settings));
     if (q) {
       setBaseAmountRaw(q.amount);
       setProRateApplied(null);
@@ -1091,7 +1091,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                             ? admitCustomEnd
                             : periodEndDate(next, 1, { anchorDay: Number(String(next).slice(8, 10)) || undefined });
                           if (end !== admitCustomEnd) setAdmitCustomEnd(end);
-                          const q = customDatesQuote(monthlyFeeForAdmitPlan(), next, end);
+                          const q = customDatesQuote(monthlyFeeForAdmitPlan(), next, end, cycleConfig(settings));
                           if (q) { setBaseAmountRaw(q.amount); setProRateApplied(null); setAdmitAddonMonths(0); setAdmitAddonDays(0); }
                         } else {
                           applyPlanAdmitPrice(durationMonths || 1, admitAddonMonths, admitAddonDays, !!proRateApplied);
@@ -1262,7 +1262,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                     let quote = null;
                     if (admitDurationMode === 'endDate' && admitCustomEnd) {
                       end = admitCustomEnd;
-                      quote = customDatesQuote(monthly, start, end);
+                      quote = customDatesQuote(monthly, start, end, cycleConfig(settings));
                     } else if (proRateApplied) {
                       quote = alignedAdmissionQuote(monthly, start, cfg, admitAddonMonths, admitAddonDays);
                       end = quote?.end;

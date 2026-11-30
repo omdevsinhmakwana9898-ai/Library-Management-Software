@@ -125,13 +125,77 @@ test('(d) extra days charge uses the calendar month of those days', () => {
   assert.equal(only.amount, Math.round((5 * 2000) / 31));
 });
 
-test('custom dates 25 Nov 2026-4 Feb 2027: 2 months then leftover days, rounded once', () => {
-  const quote = customDatesQuote(2000, '2026-11-25', '2027-02-04');
-  assert.equal(quote.months, 2);
-  assert.equal(quote.monthEnd, '2027-01-24');
-  assert.deepEqual([quote.daysCharge.from, quote.daysCharge.to, quote.daysCharge.days], ['2027-01-25', '2027-02-04', 11]);
-  const raw = 4000 + (7 * 2000) / 31 + (4 * 2000) / 28;
+test('end date billing day 1, 30 Nov-4 Jan equals Align+addon and rounds 2324.73 to 2325', () => {
+  const B1 = { mode: 'CALENDAR_MONTH', calendarBillingDay: 1 };
+  const quote = customDatesQuote(2000, '2026-11-30', '2027-01-04', B1);
+  const raw = 2000 / 30 + 2000 + (4 * 2000) / 31;
+  assert.equal(Math.round(raw * 100) / 100, 2324.73);
   assert.equal(quote.amount, Math.round(raw));
-  assert.equal(quote.end, '2027-02-04');
-  assert.match(formatPriceBreakdown(quote), /2 months \(2026-11-25 to 2027-01-24\)/);
+  assert.equal(quote.amount, 2325);
+  assert.equal(quote.months, 1);
+  assert.deepEqual([quote.leadingCharge.from, quote.leadingCharge.to, quote.leadingCharge.days], ['2026-11-30', '2026-11-30', 1]);
+  assert.deepEqual([quote.monthStart, quote.monthEnd], ['2026-12-01', '2026-12-31']);
+  assert.deepEqual([quote.daysCharge.from, quote.daysCharge.to, quote.daysCharge.days], ['2027-01-01', '2027-01-04', 4]);
+  const aligned = alignedRenewalQuote(2000, '2026-11-29', B1, 1, 4);
+  assert.deepEqual([aligned.start, aligned.end, aligned.amount], ['2026-11-30', '2027-01-04', 2325]);
+  assert.equal(quote.amount, aligned.amount);
+});
+
+test('end date billing day 3, 30 Nov-4 Jan is leading Nov+Dec, one billing month, and trailing Jan', () => {
+  const B3 = { mode: 'CALENDAR_MONTH', calendarBillingDay: 3 };
+  const quote = customDatesQuote(2000, '2026-11-30', '2027-01-04', B3);
+  const raw = (2000 / 30) + (2 * 2000) / 31 + 2000 + (2 * 2000) / 31;
+  assert.equal(quote.amount, Math.round(raw));
+  assert.equal(quote.months, 1);
+  assert.deepEqual([quote.leadingCharge.from, quote.leadingCharge.to, quote.leadingCharge.days], ['2026-11-30', '2026-12-02', 3]);
+  assert.equal(quote.leadingCharge.segments.length, 2);
+  assert.deepEqual(
+    quote.leadingCharge.segments.map((s) => [s.from, s.to, s.days, s.totalDays]),
+    [['2026-11-30', '2026-11-30', 1, 30], ['2026-12-01', '2026-12-02', 2, 31]],
+  );
+  assert.deepEqual([quote.monthStart, quote.monthEnd], ['2026-12-03', '2027-01-02']);
+  assert.deepEqual([quote.daysCharge.from, quote.daysCharge.to, quote.daysCharge.days], ['2027-01-03', '2027-01-04', 2]);
+  const text = formatPriceBreakdown(quote);
+  assert.match(text, /1 day \(2026-11-30 to 2026-11-30\)/);
+  assert.match(text, /2 days \(2026-12-01 to 2026-12-02\)/);
+  assert.match(text, /1 month \(2026-12-03 to 2027-01-02\)/);
+  assert.match(text, /2 days \(2027-01-03 to 2027-01-04\)/);
+});
+
+test('end date 25 Nov-4 Feb with billing day 1 uses the cycle, not months from the start', () => {
+  const quote = customDatesQuote(2000, '2026-11-25', '2027-02-04', MONTH);
+  const raw = (6 * 2000) / 30 + 4000 + (4 * 2000) / 28;
+  assert.equal(quote.months, 2);
+  assert.deepEqual([quote.leadingCharge.from, quote.leadingCharge.to, quote.leadingCharge.days], ['2026-11-25', '2026-11-30', 6]);
+  assert.deepEqual([quote.monthStart, quote.monthEnd], ['2026-12-01', '2027-01-31']);
+  assert.deepEqual([quote.daysCharge.from, quote.daysCharge.to, quote.daysCharge.days], ['2027-02-01', '2027-02-04', 4]);
+  assert.equal(quote.amount, Math.round(raw));
+  const text = formatPriceBreakdown(quote);
+  assert.match(text, /6 days \(2026-11-25 to 2026-11-30\)/);
+  assert.match(text, /2 months \(2026-12-01 to 2027-01-31\)/);
+  assert.match(text, /4 days \(2027-02-01 to 2027-02-04\)/);
+});
+
+test('end date starting on the billing day has no leading partial', () => {
+  const quote = customDatesQuote(2000, '2026-12-01', '2027-01-04', MONTH);
+  assert.equal(quote.leadingCharge.days, 0);
+  assert.deepEqual([quote.monthStart, quote.monthEnd, quote.months], ['2026-12-01', '2026-12-31', 1]);
+  assert.deepEqual([quote.daysCharge.from, quote.daysCharge.to, quote.daysCharge.days], ['2027-01-01', '2027-01-04', 4]);
+  assert.equal(quote.amount, Math.round(2000 + (4 * 2000) / 31));
+  assert.doesNotMatch(formatPriceBreakdown(quote), /2026-11-/);
+});
+
+test('end date ending before the first billing date is days only', () => {
+  const B3 = { mode: 'CALENDAR_MONTH', calendarBillingDay: 3 };
+  const quote = customDatesQuote(2000, '2026-11-30', '2026-12-02', B3);
+  assert.equal(quote.months, 0);
+  assert.equal(quote.monthStart, null);
+  assert.equal(quote.daysCharge.days, 0);
+  assert.deepEqual([quote.leadingCharge.from, quote.leadingCharge.to, quote.leadingCharge.days], ['2026-11-30', '2026-12-02', 3]);
+  const raw = 2000 / 30 + (2 * 2000) / 31;
+  assert.equal(quote.amount, Math.round(raw));
+  const text = formatPriceBreakdown(quote);
+  assert.match(text, /1 day \(2026-11-30 to 2026-11-30\)/);
+  assert.match(text, /2 days \(2026-12-01 to 2026-12-02\)/);
+  assert.doesNotMatch(text, /month/);
 });

@@ -272,7 +272,11 @@ test('custom dates on a renewal save the chosen end, and the next start is the d
   });
   assert.deepEqual([period.start, period.end], ['2026-11-25', '2027-02-04']);
   assert.equal(calculateRenewalStartDate(period.end), '2027-02-05');
-  assert.equal(customDatesQuote(2000, period.start, period.end).amount, Math.round(4000 + (7 * 2000) / 31 + (4 * 2000) / 28));
+  const b1 = { mode: 'CALENDAR_MONTH', calendarBillingDay: 1 };
+  assert.equal(
+    customDatesQuote(2000, period.start, period.end, b1).amount,
+    Math.round((6 * 2000) / 30 + 4000 + (4 * 2000) / 28),
+  );
 });
 
 test('regular 1, 2 and 3 month renewals are unchanged', () => {

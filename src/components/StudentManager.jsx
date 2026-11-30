@@ -688,7 +688,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     const plan = plans.find(p => p.id === planId);
     const start = calculateRenewalStartDate(selectedStudent?.expiryDate, renewPaidOn);
     if (!end || !start || end < start) return;
-    const q = customDatesQuote(monthlyFeeForPlan(plan), start, end);
+    const q = customDatesQuote(monthlyFeeForPlan(plan), start, end, cycleCfg);
     if (q) {
       setRenewAmountRaw(q.amount);
       setRenewSuggested(q.amount);
@@ -801,7 +801,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
         : formatDurationLabel(renewDuration, planPricingUnit(plan));
     const storedMonths = renewDurationMode === 'plan'
       ? Number(renewDuration || 1)
-      : (customDatesQuote(getPlanBasePrice(plan, 1), startStr, expiryStr)?.months || 0);
+      : (customDatesQuote(getPlanBasePrice(plan, 1), startStr, expiryStr, cycleCfg)?.months || 0);
     
     const result = await renewSubscription(selectedStudent.id, {
       planId: plan.id,
@@ -2243,7 +2243,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                     const monthly = monthlyFeeForPlan(plan);
                     let quote = null;
                     if (renewDurationMode === 'endDate' && period.start && period.end) {
-                      quote = customDatesQuote(monthly, period.start, period.end);
+                      quote = customDatesQuote(monthly, period.start, period.end, cycleCfg);
                     } else if (renewAlign) {
                       quote = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, renewAddonMonths, renewAddonDays);
                     } else {
