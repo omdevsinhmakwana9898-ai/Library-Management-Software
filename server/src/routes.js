@@ -16,6 +16,7 @@ import { enforceAmountEdits, amountSettingsChanged, isOwnerRole } from './amount
 import { assertModule, staffContext, assertMoneySync, prepareStaffWrite, staffAllows, canSeeNetProfit } from './staffAccess.js';
 import { createNotificationRouter } from './notifications.js';
 import { createActionDismissalRouter } from './actionDismissals.js';
+import { createIdSeriesRouter, applyIdSeriesOnSettingsPut } from './idSeries.js';
 import { createInsightsRouter } from './insights.js';
 import { createBusinessDashboardRouter } from './businessCollections.js';
 import { createSupportRouter, createSupportAdminRouter, createPublicSupportRouter } from './support.js';
@@ -570,6 +571,7 @@ tenant.put('/settings', requireRole('client_admin', 'superadmin', 'staff'), wrap
   } else {
     settingsBody.paymentProofMode = before ? prevProofMode : 'OPTIONAL';
   }
+  await applyIdSeriesOnSettingsPut(req, settingsBody, before);
   const keep = before?.actionDismissals ? { actionDismissals: before.actionDismissals } : {};
   const s = await Settings.findOneAndReplace({ tenantId: req.tenantId }, { ...settingsBody, ...keep, tenantId: req.tenantId, libraryId: req.tenantId }, { upsert: true, new: true, lean: true });
   const incomingName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
@@ -649,6 +651,7 @@ tenant.use(createFinanceRouter());
 tenant.use(createStudentRouter());
 tenant.use(createNotificationRouter());
 tenant.use(createActionDismissalRouter());
+tenant.use(createIdSeriesRouter());
 tenant.use(createReminderRouter());
 tenant.use(createTemplateRouter());
 tenant.use(createSupportRouter());

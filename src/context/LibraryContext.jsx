@@ -13,6 +13,7 @@ import { countPlanStudents, studentLimitExceededCopy, cachedStudentLimit, rememb
 import { stampPaymentReference } from '../utils/paymentReference';
 import { collectorIdentity } from '../utils/paymentCollector';
 import { paymentProofRefs, paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../utils/paymentProof';
+import { previewIdSeries } from '../utils/idSeries.js';
 import { useAuth } from '../auth/AuthContext';
 import { scopedStorage, canSeedServer } from '../utils/tenantCache';
 // Issue #2: all cache reads/writes in this file go to the current library's own namespace.
@@ -1036,44 +1037,44 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ID Generators
-  const generateStudentId = (branchId, transientStudents = []) => {
-    const branch = branches.find(b => b.id === branchId) || branches[0];
-    const code = branch?.code || "LIB";
-    
-    const allStudents = [...students, ...transientStudents];
-    let maxId = 1000; // Base start
-    
-    allStudents.forEach(s => {
-      if (s.id && s.id.includes(`-${code}-`)) {
-        const parts = s.id.split('-');
-        const numPart = parseInt(parts[parts.length - 1], 10);
-        if (!isNaN(numPart) && numPart > maxId) {
-          maxId = numPart;
-        }
+  // ID Generators. Default format stays STU-{branchCode}-{n} and REC-{year}-{nnn}.
+  // Custom series (settings.idSeries) uses a shared prefix with separate S/R numbers.
+  const reservedSeriesRef = useRef({ student: [], receipt: [] });
+  const seriesPreviewArgs = (transientStudents = [], transientPayments = []) => ({
+    config: settings?.idSeries,
+    students: [
+      ...students,
+      ...archivedStudents,
+      ...transientStudents,
+      ...reservedSeriesRef.current.student.map((id) => ({ id })),
+    ],
+    payments: [
+      ...payments,
+      ...transientPayments,
+      ...reservedSeriesRef.current.receipt.map((receiptNo) => ({ receiptNo })),
+    ],
+    branches,
+  });
+  const generateStudentId = (branchId, transientStudents = []) =>
+    previewIdSeries({ ...seriesPreviewArgs(transientStudents), branchId }).studentId;
+  const generateReceiptNo = (transientPayments = []) =>
+    previewIdSeries(seriesPreviewArgs([], transientPayments)).receiptId;
+  const reserveSeriesId = async (kind, { branchId, transientStudents = [], transientPayments = [] } = {}) => {
+    let id = null;
+    try {
+      if (backendStatus === 'online') {
+        const r = await api.allocateId({ kind, branchId });
+        if (r?.id) id = r.id;
       }
-    });
-    
-    return `STU-${code}-${maxId + 1}`;
-  };
-
-  const generateReceiptNo = (transientPayments = []) => {
-    const year = new Date().getFullYear();
-    const allPayments = [...payments, ...transientPayments];
-    
-    let maxCount = 0;
-    allPayments.forEach(p => {
-      if (p.receiptNo && p.receiptNo.includes(`-${year}-`)) {
-        const parts = p.receiptNo.split('-');
-        const numPart = parseInt(parts[parts.length - 1], 10);
-        if (!isNaN(numPart) && numPart > maxCount) {
-          maxCount = numPart;
-        }
-      }
-    });
-    
-    const count = String(maxCount + 1).padStart(3, '0');
-    return `REC-${year}-${count}`;
+    } catch { /* fall back to the local preview so admission still works offline */ }
+    if (!id) {
+      id = kind === 'receipt'
+        ? generateReceiptNo(transientPayments)
+        : generateStudentId(branchId, transientStudents);
+    }
+    if (kind === 'receipt') reservedSeriesRef.current.receipt.push(id);
+    else reservedSeriesRef.current.student.push(id);
+    return id;
   };
 
   // --- Central Source of Truth Helpers ---
@@ -1654,13 +1655,11 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
     return true;
   };
 
-  const addStudent = (studentData) => {
+  const addStudent = async (studentData) => {
     if (!hasPermission('students', 'create')) {
       toast.error('Permission Denied: You do not have permission to add students.');
       return false;
     }
-    const newStudentId = generateStudentId(studentData.branchId);
-    const newReceiptNo = generateReceiptNo();
     const plan = plans.find(p => p.id === studentData.planId);
 
     const amountPaid = Number(studentData.amountPaid || 0);
@@ -1736,6 +1735,8 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       toast.error(paidOnError);
       return { error: 'INVALID_DATE', message: paidOnError };
     }
+    const newStudentId = await reserveSeriesId('student', { branchId: studentData.branchId });
+    const newReceiptNo = await reserveSeriesId('receipt');
     const paid = paidStamp(paidOn);
 
     const newRenewal = {
@@ -1837,7 +1838,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   };
 
   // Bulk Admission Processor
-  const addBulkStudents = (bulkDataArray, fillWaitlist = false) => {
+  const addBulkStudents = async (bulkDataArray, fillWaitlist = false) => {
     const accumulatedStudents = [];
     const accumulatedPayments = [];
     const accumulatedWaitlist = [];
@@ -1907,9 +1908,9 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         continue;
       }
 
-      // 2. ID Generation
-      const newStudentId = generateStudentId(studentData.branchId, accumulatedStudents);
-      const newReceiptNo = generateReceiptNo(accumulatedPayments);
+      // 2. ID Generation (server-allocated when online, unique even under concurrent saves)
+      const newStudentId = await reserveSeriesId('student', { branchId: studentData.branchId, transientStudents: accumulatedStudents });
+      const newReceiptNo = await reserveSeriesId('receipt', { transientPayments: accumulatedPayments });
 
       const plan = plans.find(p => p.id === studentData.planId);
       const shiftObj = shifts.find(s => s.id === studentData.shiftId);
@@ -2010,7 +2011,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   };
 
   // Renew Subscription
-  const renewSubscription = (studentId, renewalData) => {
+  const renewSubscription = async (studentId, renewalData) => {
     if (!hasPermission('renewals', 'create') && !hasPermission('students', 'edit')) {
       toast.error('Permission Denied: You do not have permission to process renewals.');
       return false;
@@ -2022,7 +2023,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
     const paidOnError = validatePaidOn(paidOn, todayStr);
     if (paidOnError) return { error: 'INVALID_DATE', message: paidOnError };
 
-    const newReceiptNo = generateReceiptNo();
+    const newReceiptNo = await reserveSeriesId('receipt');
     const amountPaid = Number(renewalData.amountPaid || 0);
     const discount = Number(renewalData.discount || 0);
     const fine = Number(renewalData.fine || 0);
@@ -2124,7 +2125,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   };
 
   // Change Student Seat (Full Scope & Shift-Overlap Relocation)
-  const changeSeat = (studentId, newSectionId, newSeatTypeId, newSeatNo, reason, newShiftId, newBranchId, priceChange = null) => {
+  const changeSeat = async (studentId, newSectionId, newSeatTypeId, newSeatNo, reason, newShiftId, newBranchId, priceChange = null) => {
     if (!hasPermission('students', 'edit')) {
       toast.error('Permission Denied: You do not have permission to change seats.');
       return false;
@@ -2201,7 +2202,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
     const changeAmt = priceChange ? Number(priceChange.amount) || 0 : 0;
     if (changeAmt > 0 && priceChange.collect) {
       upgradePayment = stampPaymentReference({
-        receiptNo: generateReceiptNo(),
+        receiptNo: await reserveSeriesId('receipt'),
         studentId: student.id,
         studentName: student.name,
         branchId,
