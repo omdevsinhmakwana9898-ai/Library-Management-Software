@@ -11,9 +11,10 @@ function fakeWindow() {
       get state() { return entries[i].state; },
       pushState(s, _, u) { entries.splice(i + 1); entries.push({ state: s, url: u }); i++; },
       replaceState(s, _, u) { entries[i] = { state: s, url: u }; },
-      back() { if (i > 0) { i--; fire(); } },
-      forward() { if (i < entries.length - 1) { i++; fire(); } },
-      go(n) { const next = i + n; if (next >= 0 && next < entries.length) { i = next; fire(); } },
+      // Traversal is async, like Safari: history.state does not change until popstate.
+      back() { const next = i - 1; if (next >= 0) setTimeout(() => { i = next; ls.forEach(f => f({ state: entries[i].state })); }, 0); },
+      forward() { const next = i + 1; if (next < entries.length) setTimeout(() => { i = next; ls.forEach(f => f({ state: entries[i].state })); }, 0); },
+      go(n) { const next = i + n; if (next >= 0 && next < entries.length) setTimeout(() => { i = next; ls.forEach(f => f({ state: entries[i].state })); }, 0); },
     },
     addEventListener(t, f) { if (t === 'popstate') ls.push(f); },
     removeEventListener(t, f) { const k = ls.indexOf(f); if (k >= 0) ls.splice(k, 1); },
@@ -178,4 +179,84 @@ test('All libraries pops the whole nested library session in one step, back to t
   assert.equal(screen, 'insights');
   window.history.back(); await tick();
   assert.equal(screen, 'business');
+});
+
+test('seat popup -> View student: closing the popup to open the student does not undo the student', async () => {
+  const h = await freshHistory();
+  let tab = 'seats';
+  h.initHistory(tab, t => { tab = t; }, { scope: 'library' });
+  let desk = { name: 'A1' };
+  let student = null;
+  const closeDesk = h.pushModal({
+    onClose: () => { desk = null; },
+    onReopen: () => { desk = { name: 'A1' }; },
+  });
+  // Same turn as the button: open the student and close the seat popup.
+  student = { id: 's1' };
+  desk = null;
+  closeDesk();
+  h.navTab('students');
+  tab = 'students';
+  h.pushModal({
+    onClose: () => { student = null; },
+    onReopen: () => { student = { id: 's1' }; },
+  });
+  await tick();
+  assert.equal(student?.id, 's1');
+  assert.equal(tab, 'students');
+  assert.equal(desk, null);
+  // Back closes the student and stays on Students, not the seat popup.
+  window.history.back(); await tick();
+  assert.equal(student, null);
+  assert.equal(tab, 'students');
+  window.history.back(); await tick();
+  assert.equal(tab, 'seats');
+  assert.equal(desk, null);
+});
+
+test('seat popup -> Relocate desk: closing the popup to open relocate does not undo the relocate modal', async () => {
+  const h = await freshHistory();
+  let tab = 'seats';
+  h.initHistory(tab, t => { tab = t; }, { scope: 'library' });
+  let desk = { name: 'B2' };
+  let student = null;
+  let relocate = false;
+  const closeDesk = h.pushModal({
+    onClose: () => { desk = null; },
+    onReopen: () => { desk = { name: 'B2' }; },
+  });
+  // Same turn as the button: switch to Students, open the student, close the seat popup.
+  student = { id: 's2' };
+  desk = null;
+  closeDesk();
+  h.navTab('students');
+  tab = 'students';
+  h.pushModal({
+    onClose: () => { student = null; },
+    onReopen: () => { student = { id: 's2' }; },
+  });
+  await tick();
+  assert.equal(student?.id, 's2');
+  assert.equal(tab, 'students');
+  // Relocate modal is opened from a follow-up effect once Students is mounted.
+  relocate = true;
+  h.pushModal({
+    onClose: () => { relocate = false; },
+    onReopen: () => { relocate = true; },
+  });
+  await tick();
+  assert.equal(relocate, true);
+  assert.equal(student?.id, 's2');
+  assert.equal(tab, 'students');
+  // Back closes relocate first, then the student, then returns to Seats.
+  window.history.back(); await tick();
+  assert.equal(relocate, false);
+  assert.equal(student?.id, 's2');
+  window.history.back(); await tick();
+  assert.equal(student, null);
+  assert.equal(tab, 'students');
+  window.history.back(); await tick();
+  assert.equal(tab, 'seats');
+  assert.equal(desk, null);
+  assert.equal(relocate, false);
 });

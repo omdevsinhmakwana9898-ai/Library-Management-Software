@@ -7,6 +7,11 @@
 // of the panel they came from, without a first-screen guard, so Back leaves
 // the library one step at a time (library profile, then the list, and so on).
 // Owner/staff logins still have a guard on the first screen.
+//
+// If a layer is closed because an action opens another view in the same turn
+// (for example the seat popup's View student or Relocate desk), that close
+// does not history.back() — the new view replaces the layer's history entry.
+// An async back would otherwise pop or undo the panel that just opened.
 const w = typeof window !== 'undefined' ? window : null;
 let cur = { idx: 0, tab: null };
 let modalStack = [];
@@ -18,6 +23,7 @@ let hostIdx = null;
 let listening = false;
 let nextId = 1;
 let poppingUiId = null;
+let pendingReleaseId = null;
 let pendingAdoptId = null;
 const modalRegistry = new Map();
 
@@ -84,6 +90,7 @@ export function initHistory(tab, onTab, { onLeave = null, scope: nextScope = 'ap
   modalStack = [];
   pendingAdoptId = null;
   poppingUiId = null;
+  pendingReleaseId = null;
 
   const existing = w.history.state;
   if (onLeave) {
@@ -125,8 +132,20 @@ export function initHistory(tab, onTab, { onLeave = null, scope: nextScope = 'ap
   };
 }
 
+function takePendingReleaseSlot() {
+  if (pendingReleaseId == null || w?.history?.state?.modal !== pendingReleaseId) return false;
+  pendingReleaseId = null;
+  return true;
+}
+
 export function navTab(tab, payload) {
   if (!w || !tabListener || (tab === cur.tab && samePayload(payload, cur.payload))) return;
+  if (takePendingReleaseSlot()) {
+    // Close-then-navigate: reuse the closing layer's history slot.
+    cur = { idx: cur.idx, tab, payload };
+    w.history.replaceState(historyState(), '', url(tab));
+    return;
+  }
   cur = { idx: cur.idx + 1, tab, payload };
   w.history.pushState(historyState(), '', url(tab));
 }
@@ -146,11 +165,28 @@ export function pushModal(onCloseOrOpts) {
   }
   const id = nextId++;
   const rec = { id, onClose: opts.onClose, onReopen: opts.onReopen };
-  cur = { ...cur, idx: cur.idx + 1 };
-  w.history.pushState(historyState({ modal: id }), '', url(cur.tab));
+  if (takePendingReleaseSlot()) {
+    // Close-then-open: swap this history entry for the new layer so a deferred
+    // history.back() cannot pop the panel that just opened.
+    w.history.replaceState(historyState({ modal: id }), '', url(cur.tab));
+  } else {
+    cur = { ...cur, idx: cur.idx + 1 };
+    w.history.pushState(historyState({ modal: id }), '', url(cur.tab));
+  }
   modalStack.push(rec);
   modalRegistry.set(id, rec);
   return () => releaseModal(id);
+}
+
+function flushRelease() {
+  const id = pendingReleaseId;
+  if (id == null) return;
+  pendingReleaseId = null;
+  const s = w.history.state;
+  if (s?.libos && s.modal === id) {
+    poppingUiId = id;
+    w.history.back();
+  }
 }
 
 function releaseModal(id) {
@@ -159,8 +195,10 @@ function releaseModal(id) {
   modalStack.splice(i, 1);
   const s = w.history.state;
   if (s?.libos && s.modal === id) {
-    poppingUiId = id;
-    w.history.back();
+    pendingReleaseId = id;
+    // Wait one microtask so a same-turn pushModal/navTab can replace this
+    // entry instead of racing the async popstate.
+    queueMicrotask(flushRelease);
   }
 }
 
@@ -169,6 +207,7 @@ function onPop(e) {
 
   if (poppingUiId != null) {
     poppingUiId = null;
+    pendingReleaseId = null;
     cur = currentFromState(s);
     if (tabListener) tabListener(s?.tab, s?.payload);
     return;
