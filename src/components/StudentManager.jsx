@@ -12,6 +12,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { WhatsAppMessages } from './WhatsAppMessages';
 import { WhatsAppSendModal, WhatsAppPersonalSend } from './WhatsAppSendModal';
 import { NumericInput } from './NumericInput';
+import { DateField } from './DateField';
 import { ShiftManagerModal } from './Modals/ShiftManagerModal';
 import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { BulkStudentModal } from './Modals/BulkStudentModal';
@@ -1875,11 +1876,17 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   <PaymentProofFields value={renewProofs} onChange={setRenewProofs} mode={proofMode} showRequiredError={renewProofError} />
                   <div className="form-group">
                     <label className="form-label">Payment date</label>
-                    <input type="date" className="form-input" value={renewPaidOn} max={todayStr} min={addDays(todayStr, -60)} onChange={(e) => {
-                      const next = e.target.value;
-                      setRenewPaidOn(next);
-                      setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
-                    }} />
+                    <DateField
+                      className="form-input"
+                      aria-label="Payment date"
+                      value={renewPaidOn}
+                      max={todayStr}
+                      min={addDays(todayStr, -60)}
+                      onChange={(next) => {
+                        setRenewPaidOn(next);
+                        setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
+                      }}
+                    />
                   </div>
                   {bulkRenewTarget.some(id => isMoreThanOneMonthLate(students.find(st => st.id === id)?.expiryDate, renewPaidOn)) && (
                     <fieldset style={{ border: '1px solid var(--border-light)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
@@ -1893,7 +1900,12 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                         Start fresh from chosen date
                       </label>
                       {renewChoice === 'fresh' && (
-                        <input type="date" className="form-input" value={renewFreshStart} onChange={(e) => setRenewFreshStart(e.target.value)} />
+                        <DateField
+                          className="form-input"
+                          aria-label="Start fresh from chosen date"
+                          value={renewFreshStart}
+                          onChange={setRenewFreshStart}
+                        />
                       )}
                       <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Students who are not more than a month late still continue from the day after their current end date.</span>
                     </fieldset>
@@ -2058,11 +2070,17 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
                         <div className="form-group" style={{ marginBottom: 0 }}>
                           <label className="form-label">Payment date</label>
-                          <input type="date" className="form-input" value={renewPaidOn} max={todayStr} min={addDays(todayStr, -60)} onChange={(e) => {
-                            const next = e.target.value;
-                            setRenewPaidOn(next);
-                            setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
-                          }} />
+                          <DateField
+                      className="form-input"
+                      aria-label="Payment date"
+                      value={renewPaidOn}
+                      max={todayStr}
+                      min={addDays(todayStr, -60)}
+                      onChange={(next) => {
+                        setRenewPaidOn(next);
+                        setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
+                      }}
+                    />
                           <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>The day the student paid. This can be earlier than the new period.</span>
                         </div>
                         {longGap && (
@@ -2077,7 +2095,12 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                               Start fresh from chosen date
                             </label>
                             {renewChoice === 'fresh' && (
-                              <input type="date" className="form-input" value={renewFreshStart} onChange={(e) => setRenewFreshStart(e.target.value)} />
+                              <DateField
+                          className="form-input"
+                          aria-label="Start fresh from chosen date"
+                          value={renewFreshStart}
+                          onChange={setRenewFreshStart}
+                        />
                             )}
                           </fieldset>
                         )}
@@ -2387,7 +2410,14 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   </div>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">Extended Due Date</label>
-                    <input type="date" className="form-input" value={extendDate} min={selectedStudent.expiryDate} onChange={e => setExtendDate(e.target.value)} required />
+                    <DateField
+                      className="form-input"
+                      aria-label="Extended Due Date"
+                      value={extendDate}
+                      min={selectedStudent.expiryDate}
+                      onChange={setExtendDate}
+                      required
+                    />
                   </div>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">Reason for Extension</label>
