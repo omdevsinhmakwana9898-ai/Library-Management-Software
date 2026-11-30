@@ -25,7 +25,7 @@ import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAG
 import { getSubscriptionStatus, joiningDateMax, validateJoiningDate, validatePaidOn, renewalPeriodForStudent, isMoreThanOneMonthLate } from '../utils/dateUtils';
 import { getDocumentBlob, deleteDocumentBlob, saveDocumentBlobNow } from '../utils/idbStorage';
 import { uploadAttachmentFile, makeAttachmentKey, isPdfAttachment } from '../utils/attachmentUpload';
-import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments } from '../utils/studentDocuments';
+import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments, visibleDocumentTypes } from '../utils/studentDocuments';
 import { useBackClose } from '../utils/useBackClose';
 import { useStudentPhoto } from '../utils/useStudentPhoto';
 import { StudentPhotoThumb, StudentPhotoLightbox } from './StudentPhotoThumb';
@@ -1685,12 +1685,9 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                     {/* Required Document Types Checklist */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {(() => {
-                        const configuredTypes = (settings?.documentTypes && settings.documentTypes.length > 0)
-                          ? settings.documentTypes.filter(d => d.active !== false)
-                          : (settings?.allowedDocuments || ['Aadhaar Card', 'Student ID', 'Address Proof', 'Photograph']).map(name => ({ id: name, name, requirement: 'Required' }));
-
                         const uploadedDocs = selectedStudent.documents || [];
                         const groups = groupStudentDocuments(uploadedDocs);
+                        const configuredTypes = visibleDocumentTypes(settings, uploadedDocs, { purpose: 'detail' });
 
                         return configuredTypes.map((docType) => {
                           const matchingGroup = groups.find(g =>

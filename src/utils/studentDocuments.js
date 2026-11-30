@@ -165,3 +165,111 @@ export function renameDocumentGroup(docs, docKey, name) {
 export function allDocumentFiles(docs) {
   return groupStudentDocuments(docs).flatMap((g) => g.files.map((f) => ({ ...f, name: g.name, docTypeId: g.docTypeId })));
 }
+
+const OTHER_NAMES = new Set(['other document', 'other documents', 'other']);
+const OTHER_IDS = new Set(['doc-other', 'other']);
+const OTHER_FALLBACK = { id: 'doc-other', name: 'Other Document', requirement: 'Not Required', active: true };
+
+/** True for the shared "Other Document" type, matched by name or id. */
+export function isOtherDocumentType(typeOrName) {
+  if (typeOrName == null) return false;
+  if (typeof typeOrName === 'string') {
+    const v = lower(typeOrName);
+    return OTHER_NAMES.has(v) || OTHER_IDS.has(v);
+  }
+  const name = lower(typeOrName.name || typeOrName.docType);
+  const id = lower(typeOrName.id || typeOrName.docTypeId || typeOrName.typeId);
+  return OTHER_NAMES.has(name) || OTHER_IDS.has(id);
+}
+
+/** Requirement label, defaulting to Required when missing. */
+export function documentRequirementOf(type) {
+  return String(type?.requirement || 'Required').trim();
+}
+
+/** "Required at Admission" — Other Document is never treated as required. */
+export function isRequiredDocumentType(type) {
+  return documentRequirementOf(type) === 'Required' && !isOtherDocumentType(type);
+}
+
+/** Configured as "Can Be Submitted Later". */
+export function isLaterDocumentType(type) {
+  return documentRequirementOf(type) === 'Can Be Submitted Later' && !isOtherDocumentType(type);
+}
+
+function typeAliases(type) {
+  return [...new Set([type?.name, type?.id, type?.docTypeId, type?.typeId].map(lower).filter(Boolean))];
+}
+
+/** True when the student already has at least one file for this document type. */
+export function documentTypeIsSubmitted(type, docs) {
+  if (!type) return false;
+  const aliases = new Set(typeAliases(type));
+  return groupStudentDocuments(docs).some((group) => (
+    (group.files || []).length > 0 && groupAliases(group).some((alias) => aliases.has(alias))
+  ));
+}
+
+/** Configured library document types, falling back to allowedDocuments names. */
+export function configuredDocumentTypes(settings) {
+  if (Array.isArray(settings?.documentTypes) && settings.documentTypes.length > 0) {
+    return settings.documentTypes;
+  }
+  const names = Array.isArray(settings?.allowedDocuments) ? settings.allowedDocuments : [];
+  return names.map((name) => ({
+    id: name,
+    name,
+    requirement: isOtherDocumentType(name) ? 'Not Required' : 'Required',
+    active: true,
+  }));
+}
+
+/**
+ * Document types shown on the admission form or the student detail page.
+ *
+ * Admission (`purpose: 'admission'`): active Required types first, then active
+ * Can Be Submitted Later types, then Other Document. Every other type is hidden.
+ *
+ * Student detail (`purpose: 'detail'`, default): the admission set, plus any
+ * type that already has an uploaded file (even if optional or inactive), then
+ * Other Document.
+ */
+export function visibleDocumentTypes(settings, submittedDocs = [], { purpose = 'detail' } = {}) {
+  const configured = configuredDocumentTypes(settings);
+  const visible = [];
+  const seen = new Set();
+
+  const push = (type) => {
+    if (!type) return;
+    const keys = typeAliases(type);
+    if (keys.some((key) => seen.has(key))) return;
+    for (const key of keys) seen.add(key);
+    visible.push(type);
+  };
+
+  const required = [];
+  const later = [];
+  const submittedOptional = [];
+
+  for (const type of configured) {
+    if (isOtherDocumentType(type)) continue;
+    const active = type.active !== false;
+    const submitted = documentTypeIsSubmitted(type, submittedDocs);
+    if (isRequiredDocumentType(type) && (active || (purpose === 'detail' && submitted))) {
+      required.push(type);
+    } else if (isLaterDocumentType(type) && (active || (purpose === 'detail' && submitted))) {
+      later.push(type);
+    } else if (purpose === 'detail' && submitted) {
+      submittedOptional.push(type);
+    }
+  }
+
+  for (const type of required) push(type);
+  for (const type of later) push(type);
+  if (purpose === 'detail') {
+    for (const type of submittedOptional) push(type);
+  }
+  push(configured.find(isOtherDocumentType) || OTHER_FALLBACK);
+
+  return visible;
+}
