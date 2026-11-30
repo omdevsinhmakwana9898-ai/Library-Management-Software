@@ -1,0 +1,122 @@
+/* DateField calendar. Uses a flex wrap with a fixed 1/7 width, not CSS grid:
+   on iPhone Safari the previous inline grid painted as a single vertical column. */
+.date-field-cal {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+}
+
+.date-field-cal-nav {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: row;
+  flex-direction: row;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  gap: 8px;
+}
+
+.date-field-cal-nav-btn {
+  display: inline-flex !important;
+  -webkit-flex: 0 0 36px;
+  flex: 0 0 36px;
+  width: 36px !important;
+  min-width: 36px !important;
+  max-width: 36px !important;
+  min-height: 36px !important;
+  height: 36px;
+  padding: 0 !important;
+}
+
+.date-field-cal-title {
+  -webkit-flex: 1 1 auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.date-field-cal-week,
+.date-field-cal-days {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.date-field-cal-week {
+  margin-bottom: 4px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #64748b);
+}
+
+.date-field-cal-week > *,
+.date-field-cal-days > * {
+  box-sizing: border-box;
+  -webkit-flex: 0 0 14.285714%;
+  flex: 0 0 14.285714%;
+  width: 14.285714% !important;
+  max-width: 14.285714% !important;
+  min-width: 0 !important;
+}
+
+.date-field-cal-dow {
+  padding: 2px 0;
+}
+
+.date-field-cal-empty {
+  height: 36px;
+}
+
+.date-field-cal-day {
+  display: -webkit-inline-flex !important;
+  display: inline-flex !important;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  height: 36px;
+  min-height: 36px !important;
+  max-height: 36px;
+  padding: 0 !important;
+  margin: 0;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary, #0f172a);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.date-field-cal-day.is-today:not(.is-selected) {
+  border-color: var(--brand-primary, #111827);
+  font-weight: 700;
+}
+
+.date-field-cal-day.is-selected {
+  background: var(--brand-primary, #111827);
+  color: #fff;
+  border-color: var(--brand-primary, #111827);
+  font-weight: 700;
+}
+
+.date-field-cal-day.is-selected.is-today {
+  box-shadow: inset 0 0 0 2px #fff;
+}
+
+.date-field-cal-day:disabled,
+.date-field-cal-day.is-out {
+  color: #cbd5e1;
+  cursor: not-allowed;
+}

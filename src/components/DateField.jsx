@@ -8,7 +8,8 @@ import {
   monthGrid,
   shiftMonth,
 } from '../utils/dateField';
-import { isIsoDate } from '../utils/dateUtils';
+import { isIsoDate, todayIST } from '../utils/dateUtils.js';
+import './DateField.css';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -201,6 +202,7 @@ export function DateField({
             ref={popoverRef}
             role="dialog"
             aria-label="Choose date"
+            className="date-field-cal"
             style={{
               position: 'fixed',
               top: popover.top,
@@ -214,56 +216,52 @@ export function DateField({
               padding: 12,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div className="date-field-cal-nav">
               <button
                 type="button"
                 aria-label="Previous month"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-ghost btn-sm date-field-cal-nav-btn"
                 onClick={() => setView((v) => shiftMonth(v.year, v.month, -1))}
-                style={{ minWidth: 36, padding: '4px 8px' }}
               >
                 ‹
               </button>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>
+              <div className="date-field-cal-title">
                 {MONTHS[view.month - 1]} {view.year}
               </div>
               <button
                 type="button"
                 aria-label="Next month"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-ghost btn-sm date-field-cal-nav-btn"
                 onClick={() => setView((v) => shiftMonth(v.year, v.month, 1))}
-                style={{ minWidth: 36, padding: '4px 8px' }}
               >
                 ›
               </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, textAlign: 'center', fontSize: 11, color: 'var(--text-secondary, #64748b)', marginBottom: 4 }}>
-              {WEEKDAYS.map((d) => <div key={d}>{d}</div>)}
+            <div className="date-field-cal-week">
+              {WEEKDAYS.map((d) => <div key={d} className="date-field-cal-dow">{d}</div>)}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
+            <div className="date-field-cal-days">
               {cells.map((iso, i) => {
-                if (!iso) return <div key={`e-${i}`} />;
+                if (!iso) return <div key={`e-${i}`} className="date-field-cal-empty" />;
                 const day = Number(iso.slice(8, 10));
                 const selected = iso === value;
+                const isToday = iso === todayIST();
                 const out = Boolean((min && iso < min) || (max && iso > max));
+                const classes = [
+                  'date-field-cal-day',
+                  selected ? 'is-selected' : '',
+                  isToday ? 'is-today' : '',
+                  out ? 'is-out' : '',
+                ].filter(Boolean).join(' ');
                 return (
                   <button
                     key={iso}
                     type="button"
+                    className={classes}
                     disabled={out}
                     onClick={() => pickIso(iso)}
-                    aria-label={formatDisplayDate(iso)}
+                    aria-label={formatDisplayDate(iso) + (isToday ? ', today' : '')}
                     aria-current={selected ? 'date' : undefined}
-                    style={{
-                      minHeight: 36,
-                      border: 'none',
-                      borderRadius: 8,
-                      background: selected ? 'var(--brand-primary, #0f172a)' : 'transparent',
-                      color: out ? '#cbd5e1' : selected ? '#fff' : 'var(--text-primary, #0f172a)',
-                      fontWeight: selected ? 700 : 500,
-                      fontSize: 13,
-                      cursor: out ? 'not-allowed' : 'pointer',
-                    }}
                   >
                     {day}
                   </button>
