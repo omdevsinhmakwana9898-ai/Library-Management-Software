@@ -4,7 +4,7 @@ import {
   applyRenewalToStudent, calculateRenewalStartDate, isMoreThanOneMonthLate,
   joiningDateMax, periodEndDate, renewalPeriodForStudent, validateJoiningDate, validatePaidOn,
 } from '../src/utils/dateUtils.js';
-import { addMonthsAnchored, effectiveCycleConfig } from '../src/utils/billingCycle.js';
+import { addMonthsAnchored, effectiveCycleConfig, alignedRenewalQuote } from '../src/utils/billingCycle.js';
 
 const nov = { expiryDate: '2026-11-30', joinedDate: '2026-11-01', billingAnchorDay: 1 };
 
@@ -153,4 +153,72 @@ test('a plan duration type is used for renewal and admission even when the libra
   const admitted = periodEndDate('2026-06-10', 1, { cycle });
   assert.equal(admitted, '2026-06-19');
   assert.equal(periodEndDate('2026-06-10', 1, { anchorDay: 10 }), '2026-07-09');
+});
+
+const MONTH = { mode: 'CALENDAR_MONTH', calendarBillingDay: 1 };
+
+test('a monthly renew after a short day-plan uses the new start, not the old billing day', () => {
+  const student = {
+    expiryDate: '2026-11-30',
+    startDate: '2026-11-25',
+    joinedDate: '2026-11-25',
+    billingAnchorDay: 30,
+  };
+  const period = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 1 });
+  assert.deepEqual([period.start, period.end, period.billingAnchorDay], ['2026-12-01', '2026-12-31', 1]);
+  const saved = applyRenewalToStudent(
+    student,
+    { startDate: period.start, endDate: period.end, durationMonths: 1 },
+    { amount: 2000 },
+    { billingAnchorDay: period.billingAnchorDay },
+  );
+  assert.equal(saved.expiryDate, '2026-12-31');
+  assert.equal(saved.billingAnchorDay, 1);
+});
+
+test('a short plan whose anchor is the join day also resets when the new start is the 1st', () => {
+  const student = { expiryDate: '2026-11-30', billingAnchorDay: 25, joinedDate: '2026-11-25' };
+  const period = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 1 });
+  assert.deepEqual([period.start, period.end, period.billingAnchorDay], ['2026-12-01', '2026-12-31', 1]);
+});
+
+test('a two-month monthly renew from the 1st ends on the last day of the second month', () => {
+  const student = { expiryDate: '2026-11-30', billingAnchorDay: 30, joinedDate: '2026-11-25' };
+  const period = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 2 });
+  assert.deepEqual([period.start, period.end, period.billingAnchorDay], ['2026-12-01', '2027-01-31', 1]);
+});
+
+test('align to the library cycle charges only the bridge by default', () => {
+  const student = { expiryDate: '2026-12-12', billingAnchorDay: 12 };
+  const period = renewalPeriodForStudent(student, {
+    paidOn: '2026-12-12', durationMonths: 1, cycle: MONTH, alignTo: '2026-12-31', alignExtraMonths: 0,
+  });
+  assert.deepEqual([period.start, period.end], ['2026-12-13', '2026-12-31']);
+  const quote = alignedRenewalQuote(2000, '2026-12-12', MONTH, 0);
+  assert.deepEqual([quote.amount, quote.days, quote.totalDays, quote.start, quote.end], [1226, 19, 31, '2026-12-13', '2026-12-31']);
+  const saved = applyRenewalToStudent(
+    student,
+    { startDate: period.start, endDate: period.end, durationMonths: 1 },
+    { amount: quote.amount },
+    { billingAnchorDay: period.billingAnchorDay },
+  );
+  assert.equal(saved.expiryDate, '2026-12-31');
+});
+
+test('align plus one month extends through the next cycle and adds the monthly fee', () => {
+  const student = { expiryDate: '2026-12-12', billingAnchorDay: 12 };
+  const quote = alignedRenewalQuote(2000, '2026-12-12', MONTH, 1);
+  assert.deepEqual([quote.amount, quote.start, quote.end], [3226, '2026-12-13', '2027-01-31']);
+  const period = renewalPeriodForStudent(student, {
+    paidOn: '2026-12-12', durationMonths: 1, cycle: MONTH, alignTo: '2026-12-31', alignExtraMonths: 1,
+  });
+  assert.deepEqual([period.start, period.end], ['2026-12-13', '2027-01-31']);
+  const saved = applyRenewalToStudent(
+    student,
+    { startDate: period.start, endDate: period.end, durationMonths: 1 },
+    { amount: quote.amount },
+    { billingAnchorDay: period.billingAnchorDay },
+  );
+  assert.equal(saved.expiryDate, '2027-01-31');
+  assert.equal(saved.expiryDate, quote.end);
 });

@@ -145,3 +145,58 @@ export function bridgeCharge(fee, currentExpiry, cfg) {
   const days = daysInclusive(from, cyc.end);
   return { amount: proRate(fee, days, cyc.totalDays), from, to: cyc.end, days, totalDays: cyc.totalDays, aligned: false };
 }
+
+/**
+ * Renew + "Align to library cycle": by default charge only the bridge to the
+ * cycle end (extraMonths = 0). Extra whole cycles can be added on top.
+ */
+export function alignedRenewalQuote(fee, currentExpiry, cfg, extraMonths = 0) {
+  const c = cfg.mode ? cfg : cycleConfig(cfg);
+  const bridge = bridgeCharge(fee, currentExpiry, c);
+  if (!bridge) return null;
+  const extra = Math.max(0, parseInt(extraMonths, 10) || 0);
+  const monthly = Math.round(Number(fee) || 0);
+  let end = bridge.to;
+  let next = addDays(end, 1);
+  for (let i = 0; i < extra; i++) {
+    const cy = cycleFor(next, c);
+    end = cy.end;
+    next = addDays(cy.end, 1);
+  }
+  return {
+    ...bridge,
+    extraMonths: extra,
+    monthly,
+    start: bridge.from,
+    end,
+    amount: bridge.amount + extra * monthly,
+  };
+}
+
+/**
+ * New admission + "Align to library cycle": by default charge only the
+ * pro-rated days from the join date to the cycle end (extraMonths = 0).
+ * Extra whole cycles can be added on top.
+ */
+export function alignedAdmissionQuote(fee, joinDate, cfg, extraMonths = 0) {
+  const c = cfg.mode ? cfg : cycleConfig(cfg);
+  const first = firstAdmissionCharge(fee, joinDate, c);
+  if (!first || !first.prorated) return null;
+  const extra = Math.max(0, parseInt(extraMonths, 10) || 0);
+  const monthly = Math.round(Number(fee) || 0);
+  let end = first.to;
+  let next = addDays(end, 1);
+  for (let i = 0; i < extra; i++) {
+    const cy = cycleFor(next, c);
+    end = cy.end;
+    next = addDays(cy.end, 1);
+  }
+  return {
+    ...first,
+    extraMonths: extra,
+    monthly,
+    start: first.from,
+    end,
+    amount: first.amount + extra * monthly,
+  };
+}

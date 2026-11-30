@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cycleFor, firstAdmissionCharge, upgradeCharge, anniversaryDue, bridgeCharge, daysInclusive, cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle, proRate } from '../src/utils/billingCycle.js';
+import { cycleFor, firstAdmissionCharge, upgradeCharge, anniversaryDue, bridgeCharge, alignedRenewalQuote, alignedAdmissionQuote, daysInclusive, cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle, proRate } from '../src/utils/billingCycle.js';
 
 const MONTH = { mode: 'CALENDAR_MONTH', calendarBillingDay: 1 };
 
@@ -91,4 +91,25 @@ test('plan duration type overrides the library cycle and keeps the library defau
   const stored = normalizePlanBillingCycle({ mode: 'CALENDAR_MONTH', calendarBillingDay: 40 });
   assert.deepEqual(stored, { mode: 'CALENDAR_MONTH', calendarBillingDay: 28 });
   assert.equal(normalizePlanBillingCycle({ mode: 'WEEKLY' }), null);
+});
+
+test('admission align prorates to the cycle end, and add months extends it', () => {
+  const onlyGap = alignedAdmissionQuote(2000, '2026-11-25', MONTH, 0);
+  assert.deepEqual(
+    [onlyGap.amount, onlyGap.days, onlyGap.totalDays, onlyGap.start, onlyGap.end],
+    [400, 6, 30, '2026-11-25', '2026-11-30'],
+  );
+  const plusOne = alignedAdmissionQuote(2000, '2026-11-25', MONTH, 1);
+  assert.deepEqual([plusOne.amount, plusOne.start, plusOne.end], [2400, '2026-11-25', '2026-12-31']);
+  const plusTwo = alignedAdmissionQuote(2000, '2026-11-25', MONTH, 2);
+  assert.deepEqual([plusTwo.amount, plusTwo.end], [4400, '2027-01-31']);
+  assert.equal(alignedAdmissionQuote(2000, '2026-11-01', MONTH, 0), null);
+  assert.equal(alignedAdmissionQuote(2000, '2026-11-25', { mode: 'ANNIVERSARY' }, 0), null);
+});
+
+test('renew align quote matches 19/31 of 2000, and plus one month adds the full fee', () => {
+  const onlyGap = alignedRenewalQuote(2000, '2026-12-12', MONTH, 0);
+  assert.deepEqual([onlyGap.amount, onlyGap.days, onlyGap.end], [1226, 19, '2026-12-31']);
+  const plusOne = alignedRenewalQuote(2000, '2026-12-12', MONTH, 1);
+  assert.deepEqual([plusOne.amount, plusOne.end], [3226, '2027-01-31']);
 });
