@@ -1,8 +1,33 @@
 /* DateField calendar. Uses a flex wrap with a fixed 1/7 width, not CSS grid:
-   on iPhone Safari the previous inline grid painted as a single vertical column. */
+   on iPhone Safari the previous inline grid painted as a single vertical column.
+   The popup is absolutely positioned on the field so it scrolls with it, without
+   a fixed position + scroll listener (which jumped in small steps). */
+.date-field {
+  position: relative;
+  width: 100%;
+  overflow: visible;
+}
+.date-field.is-open {
+  z-index: 40;
+}
 .date-field-cal {
+  position: absolute;
+  z-index: 40;
   box-sizing: border-box;
   max-width: calc(100vw - 16px);
+  background: #fff;
+  border: 1px solid var(--border-strong, #cbd5e1);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.18);
+  padding: 12px;
+}
+.date-field-cal.is-below {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+.date-field-cal.is-above {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 
 .date-field-cal-nav {

@@ -2,6 +2,8 @@
 
 ## 2026-11-30 (IST)
 
+- **Calendar and the phone keyboard are never open together, and the popup no longer jumps on scroll** (branch `fix/date-field-calendar-dismiss`). Tapping the calendar icon blurs the date field so the keyboard closes, then opens only the calendar. Tapping the date field closes the calendar so you can type. Tapping anywhere else closes the calendar and blurs the field, so the keyboard closes too. The popup is positioned against the field (not fixed and recalculated on scroll), so it stays attached when you scroll, and it stays inside the screen width on a 360px phone. Nothing was merged or deployed.
+
 - **The date calendar closes when you tap outside it or into the date field** (branch `fix/date-field-calendar-dismiss`). On a phone, opening the calendar and then tapping the date box to type left the popup open over the numeric keyboard. The calendar now opens only from the calendar icon. Tapping or clicking outside the popup (including the text field) closes it, as does Escape. Taps inside the month and year picker do not close it, and choosing a day still does. Nothing was merged or deployed.
 
 - **Period start can be a future date, up to one year ahead** (branch `fix/date-field-range-on-complete`). New Admission no longer blocks a joining date after today, and the calendar is not capped at today, so a December 2026 start can be typed or tapped. Renew “start fresh from chosen date” has the same one-year cap. The period end is still calculated from that start. Payment date is unchanged (today or up to 60 days ago, not the future). The API was already not rejecting a future start date, so no server change was needed. Nothing was merged or deployed.

@@ -171,12 +171,21 @@ test('admission, renewal and fee date fields use DateField and never a native ty
   assert.match(dateField, /buttonRef/);
   assert.match(dateField, /The calendar opens only from this icon button/);
   assert.match(dateField, /onFocus=\{\(\) => \{[\s\S]*setOpen\(false\)/);
+  assert.match(dateField, /onIconPointerDown/);
+  assert.match(dateField, /blurActiveInput/);
+  assert.match(dateField, /isDateInput/);
+  assert.doesNotMatch(dateField, /createPortal/);
+  assert.doesNotMatch(dateField, /position:\s*['"]fixed['"]/);
+  assert.doesNotMatch(dateField, /addEventListener\(['"]scroll['"]/);
   assert.match(dateField, /<select/);
   assert.match(dateFieldCss, /date-field-cal-month/);
   assert.match(dateFieldCss, /min-height:\s*40px/);
   assert.match(dateFieldCss, /14\.285714%/);
   assert.match(dateFieldCss, /flex-wrap:\s*wrap/);
   assert.doesNotMatch(dateFieldCss, /grid-template-columns/);
+  assert.match(dateFieldCss, /position:\s*absolute/);
+  assert.match(dateFieldCss, /is-below/);
+  assert.match(dateFieldCss, /is-above/);
 
   const admission = readFileSync(new URL('../src/components/Modals/NewStudentModal.jsx', import.meta.url), 'utf8');
   assert.match(admission, /import \{ DateField \} from ['"]\.\.\/DateField['"]/);

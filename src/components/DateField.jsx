@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Calendar } from 'lucide-react';
 import {
   commitTypedDate,
@@ -54,11 +53,13 @@ export function DateField({
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [view, setView] = useState(() => yearMonthFrom(value));
-  const [popover, setPopover] = useState({ top: 0, left: 0, width: 280 });
+  const [popover, setPopover] = useState({ left: 0, width: 280, placement: 'below' });
   const wrapRef = useRef(null);
   const popoverRef = useRef(null);
   const buttonRef = useRef(null);
+  const inputRef = useRef(null);
   const focusedRef = useRef(false);
+  const openedByPointerRef = useRef(false);
 
   useEffect(() => {
     if (!focusedRef.current) setText(formatDisplayDate(value));
@@ -66,20 +67,25 @@ export function DateField({
 
   useEffect(() => {
     if (!open) return undefined;
+    // Size and sideways shift only — the popup is position:absolute on the field,
+    // so it travels with the field on scroll without a scroll listener (which jumped).
     const place = () => {
       const el = wrapRef.current;
       if (!el) return;
       const r = el.getBoundingClientRect();
-      const width = Math.max(280, Math.min(320, r.width));
-      let left = r.left;
-      if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
-      if (left < 8) left = 8;
-      let top = r.bottom + 6;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const gutter = 8;
+      const width = Math.min(320, Math.max(Math.min(r.width, vw - gutter * 2), Math.min(280, vw - gutter * 2)));
+      const minLeft = gutter - r.left;
+      const maxLeft = (vw - gutter - width) - r.left;
+      let left = 0;
+      if (left < minLeft) left = minLeft;
+      if (left > maxLeft) left = maxLeft;
+      const gap = 6;
       const approxHeight = 320;
-      if (top + approxHeight > window.innerHeight - 8 && r.top > approxHeight) {
-        top = r.top - approxHeight - 6;
-      }
-      setPopover({ top, left, width });
+      const placement = (vh - r.bottom - gap < approxHeight && r.top - gap > vh - r.bottom - gap) ? 'above' : 'below';
+      setPopover({ left, width, placement });
     };
     place();
     // Close on a tap/click outside the popover and outside the calendar icon.
@@ -92,25 +98,36 @@ export function DateField({
       if (buttonRef.current?.contains(node)) return true;
       return false;
     };
+    const isDateInput = (target) => {
+      const node = target instanceof Node ? target : null;
+      if (!node || !inputRef.current) return false;
+      return inputRef.current === node || inputRef.current.contains(node);
+    };
     const onDoc = (e) => {
       if (isCalendarChrome(e.target)) return;
       setOpen(false);
       setPicking(false);
+      // Tapping the text field should leave it focused so the keyboard can open.
+      // Tapping anywhere else closes the calendar and blurs, so the keyboard closes too.
+      if (!isDateInput(e.target)) {
+        const ae = document.activeElement;
+        if (ae && typeof ae.blur === 'function') ae.blur();
+      }
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
         setOpen(false);
         setPicking(false);
+        const ae = document.activeElement;
+        if (ae && typeof ae.blur === 'function') ae.blur();
       }
     };
     window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
     document.addEventListener('pointerdown', onDoc, true);
     document.addEventListener('touchstart', onDoc, true);
     document.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
       document.removeEventListener('pointerdown', onDoc, true);
       document.removeEventListener('touchstart', onDoc, true);
       document.removeEventListener('keydown', onKey);
@@ -140,12 +157,36 @@ export function DateField({
     setOpen(false);
   };
 
+  const blurActiveInput = () => {
+    const ae = document.activeElement;
+    if (ae && typeof ae.blur === 'function') ae.blur();
+  };
+
   // The calendar opens only from this icon button — never from focusing the text input.
   const openCalendar = () => {
     if (disabled) return;
     setView(yearMonthFrom(value));
     setPicking(false);
     setOpen((was) => !was);
+  };
+
+  const onIconPointerDown = (e) => {
+    // preventDefault so the tap cannot refocus the text field (which would close
+    // the calendar and keep the mobile keyboard open).
+    e.preventDefault();
+    blurActiveInput();
+    openedByPointerRef.current = true;
+    openCalendar();
+  };
+
+  const onIconClick = (e) => {
+    if (openedByPointerRef.current) {
+      openedByPointerRef.current = false;
+      e.preventDefault();
+      return;
+    }
+    blurActiveInput();
+    openCalendar();
   };
 
   const goYear = (year) => {
@@ -168,9 +209,10 @@ export function DateField({
   const cells = monthGrid(view.year, view.month);
 
   return (
-    <div ref={wrapRef} className="date-field" style={{ position: 'relative', width: '100%' }}>
+    <div ref={wrapRef} className={`date-field${open ? ' is-open' : ''}`}>
       <div style={{ display: 'flex', alignItems: 'stretch', gap: 0 }}>
         <input
+          ref={inputRef}
           type="text"
           inputMode="numeric"
           autoComplete="off"
@@ -236,8 +278,9 @@ export function DateField({
           aria-label="Open calendar"
           aria-expanded={open}
           disabled={disabled}
+          onPointerDown={onIconPointerDown}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={openCalendar}
+          onClick={onIconClick}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -265,24 +308,15 @@ export function DateField({
           {hint}
         </span>
       ) : null}
-      {open && typeof document !== 'undefined'
-        ? createPortal(
+      {open ? (
           <div
             ref={popoverRef}
             role="dialog"
             aria-label="Choose date"
-            className="date-field-cal"
+            className={`date-field-cal is-${popover.placement}`}
             style={{
-              position: 'fixed',
-              top: popover.top,
               left: popover.left,
               width: popover.width,
-              zIndex: 10000,
-              background: '#fff',
-              border: '1px solid var(--border-strong, #cbd5e1)',
-              borderRadius: 10,
-              boxShadow: '0 12px 40px rgba(15, 23, 42, 0.18)',
-              padding: 12,
             }}
           >
             <div className="date-field-cal-nav">
@@ -383,10 +417,8 @@ export function DateField({
                 </div>
               </>
             )}
-          </div>,
-          document.body,
-        )
-        : null}
+          </div>
+        ) : null}
     </div>
   );
 }
