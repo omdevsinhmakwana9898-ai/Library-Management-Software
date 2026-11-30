@@ -11,6 +11,51 @@
 export const RELOAD_PARAM = '_fresh';
 export const PULL_THRESHOLD_PX = 72;
 export const TOKEN_STORAGE_KEY = 'library_api_token';
+export const REFRESHED_FLAG = 'libos_ptr_refreshed';
+export const REFRESHED_MS = 2000;
+
+export function markPullReload(win = typeof window !== 'undefined' ? window : null) {
+  try {
+    win?.sessionStorage?.setItem(REFRESHED_FLAG, '1');
+  } catch { /* private mode */ }
+}
+
+export function consumePullReload(win = typeof window !== 'undefined' ? window : null) {
+  try {
+    const store = win?.sessionStorage;
+    if (!store) return false;
+    const on = store.getItem(REFRESHED_FLAG) === '1';
+    if (on) store.removeItem(REFRESHED_FLAG);
+    return on;
+  } catch {
+    return false;
+  }
+}
+
+export function showRefreshedToast(win = typeof window !== 'undefined' ? window : null, duration = REFRESHED_MS) {
+  const doc = win?.document;
+  if (!doc?.body) return () => {};
+  doc.querySelectorAll('.ptr-refreshed').forEach((node) => node.remove());
+  const toast = doc.createElement('div');
+  toast.className = 'ptr-refreshed is-in';
+  toast.setAttribute('role', 'status');
+  toast.setAttribute('aria-live', 'polite');
+  toast.innerHTML = '<svg class="ptr-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/></svg><span>Refreshed</span>';
+  doc.body.appendChild(toast);
+  const hide = () => {
+    toast.classList.remove('is-in');
+    toast.classList.add('is-out');
+  };
+  const remove = () => { toast.remove(); };
+  const hideAt = win.setTimeout(hide, duration);
+  const removeAt = win.setTimeout(remove, duration + 400);
+  return () => {
+    win.clearTimeout(hideAt);
+    win.clearTimeout(removeAt);
+    toast.remove();
+  };
+}
+
 
 export function buildFreshUrl(href, now = Date.now()) {
   const url = new URL(href, 'http://local.test');
@@ -39,6 +84,7 @@ export function stripReloadParam(win = typeof window !== 'undefined' ? window : 
 
 export function reloadFresh(win = typeof window !== 'undefined' ? window : null, now = Date.now()) {
   if (!win?.location) return '';
+  markPullReload(win);
   const next = buildFreshUrl(win.location.href, now);
   if (typeof win.location.replace === 'function') win.location.replace(next);
   else win.location.href = next;
@@ -119,6 +165,7 @@ export function installPullToRefresh(win = typeof window !== 'undefined' ? windo
   win.__libosPtrInstalled = true;
   const doc = win.document;
   stripReloadParam(win);
+  if (consumePullReload(win)) showRefreshedToast(win);
 
   const indicator = doc.createElement('div');
   indicator.className = 'ptr-indicator';

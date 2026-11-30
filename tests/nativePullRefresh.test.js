@@ -12,6 +12,10 @@ import {
   RELOAD_PARAM,
   TOKEN_STORAGE_KEY,
   PULL_THRESHOLD_PX,
+  REFRESHED_FLAG,
+  REFRESHED_MS,
+  markPullReload,
+  consumePullReload,
   buildFreshUrl,
   stripFreshSearch,
   stripReloadParam,
@@ -121,6 +125,14 @@ test('mobile document keeps overscroll none and the app installs custom pull-to-
   assert.doesNotMatch(ptr, /Refreshing…/);
   assert.match(ptrCss, /\.ptr-indicator\.is-armed \.ptr-label/);
   assert.doesNotMatch(ptrCss, /Pull to refresh/);
+  assert.match(ptr, /REFRESHED_FLAG = 'libos_ptr_refreshed'/);
+  assert.match(ptr, /sessionStorage\?\.setItem\(REFRESHED_FLAG/);
+  assert.match(ptr, /consumePullReload\(win\)\) showRefreshedToast\(win\)/);
+  assert.match(ptr, />Refreshed</);
+  assert.match(ptrCss, /\.ptr-refreshed/);
+  assert.match(ptrCss, /#003A91/);
+  assert.match(ptrCss, /100vw - 128px/);
+  assert.match(ptrCss, /pointer-events:\s*none/);
 });
 
 test('a cache-busting reload keeps the path, hash and other query params, then strips only the fresh mark', () => {
@@ -145,10 +157,12 @@ test('reloadFresh uses location.replace and never touches the login token in loc
       replace: (url) => { replaced = url; },
     },
     history: { state: null, replaceState() {} },
+    sessionStorage: globalThis.sessionStorage,
   };
   const next = reloadFresh(win, 99);
   assert.equal(next, '/?_fresh=99#/students');
   assert.equal(replaced, next);
+  assert.equal(globalThis.sessionStorage.getItem(REFRESHED_FLAG), '1');
   assert.equal(globalThis.localStorage.getItem(TOKEN_STORAGE_KEY), token);
   assert.equal(globalThis.localStorage.getItem('library_api_token'), token);
 
@@ -168,6 +182,20 @@ test('reloadFresh uses location.replace and never touches the login token in loc
   assert.equal(stripReloadParam(after), true);
   assert.deepEqual(stripped, [{ state: { tab: 'students' }, url: '/#/students' }]);
   assert.equal(globalThis.localStorage.getItem(TOKEN_STORAGE_KEY), token);
+});
+
+test('a Refreshed toast is armed only for a pull-triggered reload, then the flag is cleared', () => {
+  const win = { sessionStorage: globalThis.sessionStorage };
+  assert.equal(REFRESHED_MS, 2000);
+  assert.equal(consumePullReload(win), false);
+  assert.equal(globalThis.sessionStorage.getItem(REFRESHED_FLAG), null);
+  markPullReload(win);
+  assert.equal(globalThis.sessionStorage.getItem(REFRESHED_FLAG), '1');
+  assert.equal(consumePullReload(win), true);
+  assert.equal(globalThis.sessionStorage.getItem(REFRESHED_FLAG), null);
+  assert.equal(consumePullReload(win), false);
+  // A normal load (no flag) must not show the toast.
+  assert.equal(consumePullReload(win), false);
 });
 
 test('a normal login token is still in localStorage for a reloaded page', () => {
