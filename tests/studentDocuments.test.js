@@ -5,6 +5,7 @@ import {
   groupStudentDocuments, addFilesToDocuments, replaceDocumentFile,
   removeDocumentFile, findDocumentGroup, allDocumentFiles, migrateLegacyDocuments,
   visibleDocumentTypes, isOtherDocumentType, documentTypeIsSubmitted,
+  otherDocumentAreaGroups,
 } from '../src/utils/studentDocuments.js';
 import { findPhotoDoc } from '../src/utils/studentPhoto.js';
 
@@ -110,21 +111,32 @@ test('admission lists required types first, then can-submit-later, then Other Do
   assert.equal(stillHidden.includes('PAN Card'), false, 'submitted optional types stay off the admission list');
 });
 
-test('student detail shows required types, submitted optional types, and Other Document', () => {
+test('student detail lists required, can-submit-later, then Other Document — never optional types', () => {
   const empty = namesOf(defaultSettings, [], 'detail');
   assert.deepEqual(empty, ['Aadhaar Card', 'Photograph', 'Student ID', 'Address Proof', 'Other Document']);
   assert.equal(empty.includes('PAN Card'), false, 'unsubmitted optional type is hidden');
 
-  const withPan = namesOf(defaultSettings, [
-    { name: 'PAN Card', files: [f('pan-1', 'pan.pdf', 'application/pdf')] },
-  ], 'detail');
-  assert.deepEqual(withPan, ['Aadhaar Card', 'Photograph', 'Student ID', 'Address Proof', 'PAN Card', 'Other Document']);
+  const panDocs = [{ name: 'PAN Card', docTypeId: 'doc-pan', files: [f('pan-1', 'pan.pdf', 'application/pdf')] }];
+  const withPan = namesOf(defaultSettings, panDocs, 'detail');
+  assert.deepEqual(withPan, ['Aadhaar Card', 'Photograph', 'Student ID', 'Address Proof', 'Other Document']);
+  assert.equal(withPan.includes('PAN Card'), false, 'submitted optional type is not its own row');
 
-  const byId = namesOf(defaultSettings, [
+  const tucked = otherDocumentAreaGroups(defaultSettings, panDocs);
+  assert.equal(tucked.length, 1);
+  assert.equal(tucked[0].name, 'PAN Card');
+  assert.deepEqual(tucked[0].files.map((x) => x.storageKey), ['pan-1']);
+
+  const byId = otherDocumentAreaGroups(defaultSettings, [
     { docTypeId: 'doc-pan', files: [f('pan-2', 'pan.png')] },
-  ], 'detail');
-  assert.ok(byId.includes('PAN Card'), 'submitted optional type matches by id');
+  ]);
+  assert.equal(byId[0].name, 'PAN Card');
 
+  const custom = otherDocumentAreaGroups(defaultSettings, [
+    { name: 'College ID', files: [f('c1', 'college.pdf', 'application/pdf')] },
+  ]);
+  assert.equal(custom[0].name, 'College ID');
+
+  assert.deepEqual(otherDocumentAreaGroups(defaultSettings, []), []);
   assert.equal(documentTypeIsSubmitted({ name: 'PAN Card', id: 'doc-pan' }, []), false);
   assert.equal(isOtherDocumentType('Other Document'), true);
   assert.equal(isOtherDocumentType({ id: 'doc-other', name: 'Other Document' }), true);
@@ -152,7 +164,7 @@ test('Other Document stays listed even when inactive or missing from settings', 
   assert.deepEqual(namesOnly, ['Aadhaar Card', 'PAN Card', 'Other Document']);
 });
 
-test('inactive required types stay hidden unless a file was already submitted on the student record', () => {
+test('inactive required types are not listed as their own types; uploaded files stay under Other Document', () => {
   const settings = {
     documentTypes: [
       { id: 'doc-aadhaar', name: 'Aadhaar Card', requirement: 'Required', active: false },
@@ -160,13 +172,15 @@ test('inactive required types stay hidden unless a file was already submitted on
       { id: 'doc-other', name: 'Other Document', requirement: 'Not Required', active: true },
     ],
   };
+  const aadhaar = [{ name: 'Aadhaar Card', files: [f('a1', 'aadhaar.png')] }];
   assert.deepEqual(namesOf(settings, [], 'admission'), ['Photograph', 'Other Document']);
   assert.deepEqual(namesOf(settings, [], 'detail'), ['Photograph', 'Other Document']);
-  assert.deepEqual(namesOf(settings, [{ name: 'Aadhaar Card', files: [f('a1', 'aadhaar.png')] }], 'admission'), ['Photograph', 'Other Document']);
-  assert.deepEqual(
-    namesOf(settings, [{ name: 'Aadhaar Card', files: [f('a1', 'aadhaar.png')] }], 'detail'),
-    ['Aadhaar Card', 'Photograph', 'Other Document'],
-  );
+  assert.deepEqual(namesOf(settings, aadhaar, 'admission'), ['Photograph', 'Other Document']);
+  assert.deepEqual(namesOf(settings, aadhaar, 'detail'), ['Photograph', 'Other Document']);
+  const tucked = otherDocumentAreaGroups(settings, aadhaar);
+  assert.equal(tucked.length, 1);
+  assert.equal(tucked[0].name, 'Aadhaar Card');
+  assert.equal(tucked[0].files[0].storageKey, 'a1');
 });
 
 test('admission and student detail screens use the shared document-type filter', () => {
@@ -174,6 +188,9 @@ test('admission and student detail screens use the shared document-type filter',
   const students = readFileSync(new URL('../src/components/StudentManager.jsx', import.meta.url), 'utf8');
   assert.match(admission, /visibleDocumentTypes\(settings, \[\], \{ purpose: 'admission' \}\)/);
   assert.match(students, /visibleDocumentTypes\(settings, uploadedDocs, \{ purpose: 'detail' \}\)/);
+  assert.match(students, /otherDocumentAreaGroups/);
+  assert.match(students, /other-area-group/);
+  assert.doesNotMatch(students, /Other Attachments/);
   assert.doesNotMatch(admission, /settings\.allowedDocuments \|\| \[\"Aadhaar Card\"/);
 });
 

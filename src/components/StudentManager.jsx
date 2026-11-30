@@ -25,7 +25,7 @@ import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAG
 import { getSubscriptionStatus, joiningDateMax, validateJoiningDate, validatePaidOn, renewalPeriodForStudent, isMoreThanOneMonthLate } from '../utils/dateUtils';
 import { getDocumentBlob, deleteDocumentBlob, saveDocumentBlobNow } from '../utils/idbStorage';
 import { uploadAttachmentFile, makeAttachmentKey, isPdfAttachment } from '../utils/attachmentUpload';
-import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments, visibleDocumentTypes } from '../utils/studentDocuments';
+import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments, visibleDocumentTypes, otherDocumentAreaGroups, isOtherDocumentType } from '../utils/studentDocuments';
 import { useBackClose } from '../utils/useBackClose';
 import { useStudentPhoto } from '../utils/useStudentPhoto';
 import { StudentPhotoThumb, StudentPhotoLightbox } from './StudentPhotoThumb';
@@ -1688,14 +1688,17 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                         const uploadedDocs = selectedStudent.documents || [];
                         const groups = groupStudentDocuments(uploadedDocs);
                         const configuredTypes = visibleDocumentTypes(settings, uploadedDocs, { purpose: 'detail' });
+                        const tuckedGroups = otherDocumentAreaGroups(settings, uploadedDocs);
 
                         return configuredTypes.map((docType) => {
+                          const isOther = isOtherDocumentType(docType);
                           const matchingGroup = groups.find(g =>
                             (g.name && g.name.toLowerCase() === docType.name.toLowerCase()) ||
                             (g.docTypeId && (g.docTypeId === docType.id || String(g.docTypeId).toLowerCase() === String(docType.name).toLowerCase()))
                           ) || null;
                           const matchingDocs = matchingGroup?.files || [];
                           const matchingDoc = matchingDocs[0] || null;
+                          const tuckedFiles = isOther ? tuckedGroups.reduce((n, g) => n + (g.files || []).length, 0) : 0;
 
                           let currentStatus = selectedStudent.documentStatuses?.[docType.name] || selectedStudent.documentStatuses?.[docType.id];
                           if (!currentStatus) {
@@ -1723,8 +1726,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                                     </span>
                                   </div>
                                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                                    {matchingDocs.length ? (
-                                      <span>{matchingDocs.length} file{matchingDocs.length === 1 ? '' : 's'} attached</span>
+                                    {(matchingDocs.length + tuckedFiles) ? (
+                                      <span>{matchingDocs.length + tuckedFiles} file{(matchingDocs.length + tuckedFiles) === 1 ? '' : 's'} attached</span>
                                     ) : (
                                       <span>No physical file uploaded yet</span>
                                     )}
@@ -1774,44 +1777,23 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                                   ))}
                                 </div>
                               )}
+                              {isOther && tuckedGroups.map((group) => (
+                                <div key={group.docTypeId || group.name} data-testid="other-area-group" style={{ marginTop: '10px' }}>
+                                  <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>{group.name}</div>
+                                  {(group.files || []).map((file) => (
+                                    <div key={file.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', borderTop: '1px dashed var(--border-light)', paddingTop: '4px', marginTop: '4px' }}>
+                                      <span style={{ flex: 1, minWidth: 0, fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.fileName}</span>
+                                      <button className="btn btn-secondary btn-sm" onClick={() => handleViewDocument(file)}>View</button>
+                                      <button className="btn btn-ghost btn-sm" style={{ color: 'var(--status-error)' }} onClick={() => handleRemoveDocumentFile(group.docTypeId, file.id)}>Remove</button>
+                                    </div>
+                                  ))}
+                                </div>
+                              ))}
                             </div>
                           );
                         });
                       })()}
                     </div>
-
-                    {/* Additional Uploaded Documents */}
-                    {(() => {
-                      const configuredNames = ((settings?.documentTypes && settings.documentTypes.length > 0)
-                        ? settings.documentTypes
-                        : (settings?.allowedDocuments || []).map(name => ({ name }))).map(d => d.name?.toLowerCase());
-
-                      const extraGroups = groupStudentDocuments(selectedStudent.documents || []).filter(g =>
-                        !configuredNames.includes(String(g.name || '').toLowerCase())
-                      );
-
-                      if (extraGroups.length === 0) return null;
-
-                      return (
-                        <div style={{ marginTop: '12px' }}>
-                          <h5 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '8px' }}>Other Attachments</h5>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            {extraGroups.map((group) => (
-                              <div key={group.docTypeId || group.name} style={{ padding: '10px 14px', border: '1px solid var(--border-light)', borderRadius: '6px' }}>
-                                <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '4px' }}>{group.name}</div>
-                                {(group.files || []).map((file) => (
-                                  <div key={file.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', paddingTop: '4px', borderTop: '1px dashed var(--border-light)' }}>
-                                    <span style={{ fontSize: '12px', color: 'var(--text-secondary)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.fileName}</span>
-                                    <button className="btn btn-secondary btn-sm" onClick={() => handleViewDocument(file)}>View File</button>
-                                    <button className="btn btn-ghost btn-sm" style={{ color: 'var(--status-error)' }} onClick={() => handleRemoveDocumentFile(group.docTypeId, file.id)}>Remove</button>
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
                   </div>
                 )}
               </div>
