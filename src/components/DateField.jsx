@@ -3,10 +3,13 @@ import { createPortal } from 'react-dom';
 import { Calendar } from 'lucide-react';
 import {
   commitTypedDate,
+  dateInRange,
   formatDisplayDate,
   formatTypingDate,
+  isoDay,
   monthGrid,
   monthSelectable,
+  parseDisplayDate,
   shiftMonth,
   yearOptions,
 } from '../utils/dateField';
@@ -101,13 +104,19 @@ export function DateField({
   const applyCommit = (raw) => {
     const result = commitTypedDate(raw, { lastValid: value, min, max, allowEmpty });
     setText(result.display);
-    setHint(result.hint);
+    // Keep a warning only while the shown text is not a valid in-range date.
+    // After a snap-back to today's date (or any other allowed value), clear it.
+    const shown = isoDay(result.iso);
+    if (shown && dateInRange(shown, { min, max }) && result.display === formatDisplayDate(shown)) {
+      setHint('');
+    } else {
+      setHint(result.hint);
+    }
     if (result.iso !== value) onChange?.(result.iso);
   };
 
   const pickIso = (iso) => {
-    if (min && iso < min) return;
-    if (max && iso > max) return;
+    if (!dateInRange(iso, { min, max })) return;
     onChange?.(iso);
     setText(formatDisplayDate(iso));
     setHint('');
@@ -163,12 +172,20 @@ export function DateField({
           aria-describedby={hint ? `${id || name || 'date'}-hint` : undefined}
           onFocus={() => { focusedRef.current = true; }}
           onChange={(e) => {
-            setText(formatTypingDate(e.target.value));
-            if (hint) setHint('');
+            const next = formatTypingDate(e.target.value);
+            setText(next);
+            const parsed = parseDisplayDate(next);
+            if (parsed && dateInRange(parsed, { min, max })) {
+              setHint('');
+            } else if (hint) {
+              // Incomplete values such as "3", "30/1", or "30/11/202" must not
+              // keep a range warning. Range is checked only on a complete date.
+              setHint('');
+            }
           }}
-          onBlur={() => {
+          onBlur={(e) => {
             focusedRef.current = false;
-            applyCommit(text);
+            applyCommit(e.currentTarget.value);
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -314,7 +331,7 @@ export function DateField({
                     const day = Number(iso.slice(8, 10));
                     const selected = iso === value;
                     const isToday = iso === todayIST();
-                    const out = Boolean((min && iso < min) || (max && iso > max));
+                    const out = !dateInRange(iso, { min, max });
                     const classes = [
                       'date-field-cal-day',
                       selected ? 'is-selected' : '',

@@ -69,13 +69,43 @@ const HINT_FORMAT = 'Use dd/mm/yyyy, for example 25/11/2026.';
 const HINT_KEPT = `${HINT_FORMAT} The last valid date was kept.`;
 const HINT_RANGE = 'That date is outside the allowed range. The last valid date was kept.';
 
+/** Calendar day as YYYY-MM-DD, or '' if the value is not a real calendar day. */
+export function isoDay(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    // Local calendar day only — never Date.UTC or toISOString, which shift IST dates.
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    const iso = `${y}-${m}-${d}`;
+    return isIsoDate(iso) ? iso : '';
+  }
+  const v = String(value || '').slice(0, 10);
+  return isIsoDate(v) ? v : '';
+}
+
 /**
- * Commit typed text. Invalid, empty (when not allowed), or out-of-range values
- * keep lastValid and never return an empty iso in that case.
+ * True when a date sits inside optional min/max bounds.
+ * Bounds and the date are compared as local YYYY-MM-DD strings, never as Date objects.
+ * Incomplete or non-ISO values are not compared.
+ */
+export function dateInRange(iso, { min, max } = {}) {
+  const day = isoDay(iso);
+  if (!day) return false;
+  const minDay = isoDay(min);
+  const maxDay = isoDay(max);
+  if (minDay && day < minDay) return false;
+  if (maxDay && day > maxDay) return false;
+  return true;
+}
+
+/**
+ * Commit typed text. Range is checked only after a complete dd/mm/yyyy (or ISO)
+ * date parses. Invalid, empty (when not allowed), or out-of-range values keep
+ * lastValid and never return an empty iso in that case.
  */
 export function commitTypedDate(text, { lastValid = '', min, max, allowEmpty = false } = {}) {
   const trimmed = String(text || '').trim();
-  const fallbackIso = isIsoDate(String(lastValid || '').slice(0, 10)) ? String(lastValid).slice(0, 10) : '';
+  const fallbackIso = isoDay(lastValid);
   const fallbackDisplay = formatDisplayDate(fallbackIso);
 
   if (!trimmed) {
@@ -90,6 +120,7 @@ export function commitTypedDate(text, { lastValid = '', min, max, allowEmpty = f
 
   const parsed = parseDisplayDate(trimmed);
   if (!parsed) {
+    // Incomplete typing such as "3", "30/1", or year "202" is not a range error.
     return {
       ok: false,
       iso: fallbackIso,
@@ -97,7 +128,7 @@ export function commitTypedDate(text, { lastValid = '', min, max, allowEmpty = f
       hint: fallbackIso ? HINT_KEPT : HINT_FORMAT,
     };
   }
-  if ((min && parsed < min) || (max && parsed > max)) {
+  if (!dateInRange(parsed, { min, max })) {
     return {
       ok: false,
       iso: fallbackIso,
