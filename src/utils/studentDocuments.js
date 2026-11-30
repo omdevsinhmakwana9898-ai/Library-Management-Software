@@ -165,3 +165,122 @@ export function renameDocumentGroup(docs, docKey, name) {
 export function allDocumentFiles(docs) {
   return groupStudentDocuments(docs).flatMap((g) => g.files.map((f) => ({ ...f, name: g.name, docTypeId: g.docTypeId })));
 }
+
+const OTHER_NAMES = new Set(['other document', 'other documents', 'other']);
+const OTHER_IDS = new Set(['doc-other', 'other']);
+const OTHER_FALLBACK = { id: 'doc-other', name: 'Other Document', requirement: 'Not Required', active: true };
+
+/** True for the shared "Other Document" type, matched by name or id. */
+export function isOtherDocumentType(typeOrName) {
+  if (typeOrName == null) return false;
+  if (typeof typeOrName === 'string') {
+    const v = lower(typeOrName);
+    return OTHER_NAMES.has(v) || OTHER_IDS.has(v);
+  }
+  const name = lower(typeOrName.name || typeOrName.docType);
+  const id = lower(typeOrName.id || typeOrName.docTypeId || typeOrName.typeId);
+  return OTHER_NAMES.has(name) || OTHER_IDS.has(id);
+}
+
+/** Requirement label, defaulting to Required when missing. */
+export function documentRequirementOf(type) {
+  return String(type?.requirement || 'Required').trim();
+}
+
+/** "Required at Admission" — Other Document is never treated as required. */
+export function isRequiredDocumentType(type) {
+  return documentRequirementOf(type) === 'Required' && !isOtherDocumentType(type);
+}
+
+/** Configured as "Can Be Submitted Later". */
+export function isLaterDocumentType(type) {
+  return documentRequirementOf(type) === 'Can Be Submitted Later' && !isOtherDocumentType(type);
+}
+
+function typeAliases(type) {
+  return [...new Set([type?.name, type?.id, type?.docTypeId, type?.typeId].map(lower).filter(Boolean))];
+}
+
+/** True when the student already has at least one file for this document type. */
+export function documentTypeIsSubmitted(type, docs) {
+  if (!type) return false;
+  const aliases = new Set(typeAliases(type));
+  return groupStudentDocuments(docs).some((group) => (
+    (group.files || []).length > 0 && groupAliases(group).some((alias) => aliases.has(alias))
+  ));
+}
+
+/** Configured library document types, falling back to allowedDocuments names. */
+export function configuredDocumentTypes(settings) {
+  if (Array.isArray(settings?.documentTypes) && settings.documentTypes.length > 0) {
+    return settings.documentTypes;
+  }
+  const names = Array.isArray(settings?.allowedDocuments) ? settings.allowedDocuments : [];
+  return names.map((name) => ({
+    id: name,
+    name,
+    requirement: isOtherDocumentType(name) ? 'Not Required' : 'Required',
+    active: true,
+  }));
+}
+
+/**
+ * Document types shown on the admission form and the student detail page.
+ * Active Required types first, then active Can Be Submitted Later types,
+ * then Other Document. Optional ("Not Required") types are never listed
+ * as their own types, even if a file was already uploaded.
+ * `purpose` is accepted for callers but does not change the type list.
+ */
+export function visibleDocumentTypes(settings, submittedDocs = [], { purpose: _purpose } = {}) {
+  const configured = configuredDocumentTypes(settings);
+  const visible = [];
+  const seen = new Set();
+
+  const push = (type) => {
+    if (!type) return;
+    const keys = typeAliases(type);
+    if (keys.some((key) => seen.has(key))) return;
+    for (const key of keys) seen.add(key);
+    visible.push(type);
+  };
+
+  const required = [];
+  const later = [];
+
+  for (const type of configured) {
+    if (isOtherDocumentType(type)) continue;
+    if (type.active === false) continue;
+    if (isRequiredDocumentType(type)) required.push(type);
+    else if (isLaterDocumentType(type)) later.push(type);
+  }
+
+  for (const type of required) push(type);
+  for (const type of later) push(type);
+  push(configured.find(isOtherDocumentType) || OTHER_FALLBACK);
+
+  return visible;
+}
+
+/**
+ * Uploaded groups that must not appear as their own types (optional /
+ * not-required, inactive, or unconfigured). Shown inside the Other Document
+ * area, labelled with the original type name, so existing files stay viewable.
+ * Other Document's own files are not included — they already belong there.
+ */
+export function otherDocumentAreaGroups(settings, submittedDocs = []) {
+  const configured = configuredDocumentTypes(settings);
+  const visibleKeys = new Set(
+    visibleDocumentTypes(settings, submittedDocs).flatMap((type) => typeAliases(type)),
+  );
+  return groupStudentDocuments(submittedDocs).filter((group) => (
+    (group.files || []).length > 0
+    && !isOtherDocumentType(group)
+    && !groupAliases(group).some((alias) => visibleKeys.has(alias))
+  )).map((group) => {
+    const aliases = new Set(groupAliases(group));
+    const configuredType = configured.find((type) => typeAliases(type).some((alias) => aliases.has(alias)));
+    return configuredType?.name && configuredType.name !== group.name
+      ? { ...group, name: configuredType.name }
+      : group;
+  });
+}

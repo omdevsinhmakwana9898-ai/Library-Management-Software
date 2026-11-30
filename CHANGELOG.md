@@ -2,6 +2,8 @@
 
 ## 2026-11-30 (IST)
 
+- **Admission and student records show only required, can-submit-later, and Other documents** (branch `fix/hide-optional-unsubmitted-documents`). Optional types stay off both lists. A file already uploaded under an optional type still appears under Other Document. Upload, view, and delete behaviour is unchanged. No API or data change.
+
 - **Phone Back follows the screen you actually came from, including Super Admin and closed details** (branch `fix/sa-and-detail-back`). When a Super Admin has opened a library, Back on that library’s first screen returns to the library’s profile page in the Super Admin panel (where they clicked Access Library or View Only), then to the All Libraries list, then to the business dashboard — it no longer shows “You are on the first screen. Use Sign out to leave,” and it does not jump straight to the business dashboard. Owner and staff logins still use that first-screen guard. Closing any detail, modal, or panel with X, Close, or Cancel pops its history entry, so the next Back goes to the screen before it and Forward can reopen it. Nothing was merged or deployed.
 
 - **Pull down on any page to reload the app, including a newly deployed bundle** (branch `feat/enable-native-pull-to-refresh`). Pulling down at the top of a page (iPhone Safari or PWA, and Android Chrome) reloads the current screen and fetches a fresh index.html so a newly deployed build is not hidden behind a cached page. The login token in localStorage stays put, so you remain signed in on the same page. The gesture does not run while a modal or the date calendar is open, or while you are scrolling inside a list or drawer that is not already at the top. Nothing was merged or deployed.

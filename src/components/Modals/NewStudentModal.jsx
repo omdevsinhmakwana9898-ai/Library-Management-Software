@@ -17,7 +17,7 @@ import { api } from '../../utils/api';
 import { uploadAttachmentFile, makeAttachmentKey } from '../../utils/attachmentUpload';
 import { PaymentProofFields } from '../PaymentProofFields';
 import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../../utils/paymentProof';
-import { allDocumentFiles, addFilesToDocuments, removeDocumentFile } from '../../utils/studentDocuments';
+import { allDocumentFiles, addFilesToDocuments, removeDocumentFile, visibleDocumentTypes } from '../../utils/studentDocuments';
 
 const formatFileSize = (bytes) => {
   const size = Number(bytes);
@@ -55,9 +55,13 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const [internalNotes, setInternalNotes] = useState('');
 
   // Document Requirement State
-  const [selectedDocType, setSelectedDocType] = useState(settings.allowedDocuments?.[0] || 'Aadhaar Card');
-  // Issue #3: one group per document type, each with an additive files[] list.
   const [docGroups, setDocGroups] = useState([]);
+  const visibleDocTypes = useMemo(() => visibleDocumentTypes(settings, [], { purpose: 'admission' }), [settings]);
+  const [selectedDocType, setSelectedDocType] = useState(() => {
+    const listed = visibleDocumentTypes(settings, [], { purpose: 'admission' });
+    return listed.find((d) => d.requirement === 'Required')?.name || listed[0]?.name || 'Aadhaar Card';
+  });
+  // Issue #3: one group per document type, each with an additive files[] list.
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [submitDocLater, setSubmitDocLater] = useState(false);
@@ -74,6 +78,13 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const selectedDocTypeObj = settings.documentTypes?.find(d => d.name === selectedDocType);
   const effectiveDocRequirement = selectedDocTypeObj?.requirement || settings.idProofRequirement || 'Required';
   const canSkipDocument = effectiveDocRequirement === 'Can Be Submitted Later';
+
+  useEffect(() => {
+    if (!visibleDocTypes.some((d) => d.name === selectedDocType)) {
+      const next = visibleDocTypes.find((d) => d.requirement === 'Required')?.name || visibleDocTypes[0]?.name;
+      if (next) setSelectedDocType(next);
+    }
+  }, [visibleDocTypes, selectedDocType]);
 
   const resetFileInput = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -687,9 +698,9 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                 </div>
 
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <select className="form-select" style={{ fontSize: '12px', flex: 1 }} value={selectedDocType} onChange={e => setSelectedDocType(e.target.value)}>
-                    {(settings.allowedDocuments || ["Aadhaar Card", "Student ID", "Address Proof"]).map(d => (
-                      <option key={d} value={d}>{d}</option>
+                  <select className="form-select" style={{ fontSize: '12px', flex: 1 }} value={selectedDocType} onChange={e => setSelectedDocType(e.target.value)} aria-label="Document type">
+                    {visibleDocTypes.map(d => (
+                      <option key={d.id || d.name} value={d.name}>{d.name}</option>
                     ))}
                   </select>
 
