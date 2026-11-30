@@ -62,11 +62,19 @@ test('a typed 25/11/2026 payment date is stored as YYYY-MM-DD and does not block
 
 test('admission, renewal and fee date fields use DateField and never a native type=date input', () => {
   const dateField = readFileSync(new URL('../src/components/DateField.jsx', import.meta.url), 'utf8');
+  const dateFieldCss = readFileSync(new URL('../src/components/DateField.css', import.meta.url), 'utf8');
   assert.doesNotMatch(dateField, /<input[^>]*type=["']date["']/);
   assert.doesNotMatch(dateField, /showPicker/);
   assert.match(dateField, /type=["']text["']/);
   assert.match(dateField, /Open calendar/);
   assert.match(dateField, /dd\/mm\/yyyy/);
+  assert.match(dateField, /import '\.\/DateField\.css'/);
+  assert.match(dateField, /date-field-cal-days/);
+  assert.match(dateField, /is-today/);
+  assert.doesNotMatch(dateField, /gridTemplateColumns/);
+  assert.match(dateFieldCss, /14\.285714%/);
+  assert.match(dateFieldCss, /flex-wrap:\s*wrap/);
+  assert.doesNotMatch(dateFieldCss, /grid-template-columns/);
 
   const admission = readFileSync(new URL('../src/components/Modals/NewStudentModal.jsx', import.meta.url), 'utf8');
   assert.match(admission, /import \{ DateField \} from ['"]\.\.\/DateField['"]/);
