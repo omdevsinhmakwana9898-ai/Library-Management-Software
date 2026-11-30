@@ -2,7 +2,9 @@
 
 ## 2026-11-30 (IST)
 
-- **Month and year in the date calendar can be tapped and selected** (branch `fix/date-field-month-year-picker`, not deployed). The month-and-year title is now a button. It opens a year list (1950 to today+10, or the field's min/max) and a 12-month grid, with 40px touch targets. Previous/next month arrows stay. Each month still shows its own days and starting weekday (for example 29 days in February 2024, 28 in February 2025). Nothing was merged or deployed.
+- **Month and year in the date calendar can be tapped and selected** (branch `fix/date-field-month-year-picker`). The month-and-year title is now a button. It opens a year list (1950 to today+10, or the field's min/max) and a 12-month grid, with 40px touch targets. Previous/next month arrows stay. Each month still shows its own days and starting weekday (for example 29 days in February 2024, 28 in February 2025).
+
+- **WhatsApp access follows the plan’s WhatsApp included label** (branch `fix/whatsapp-entitlement-gate`). The Super Admin catalog already showed “WhatsApp included” when the entitlement was turned on, but the live WhatsApp Login API only looked at the plan’s feature lines, so a library could still see “Your plan does not include whatsapp.” The `/whatsapp` feature gate now uses the same `whatsappIncluded` rule as the label: an explicit entitlement wins, and if it is unset a feature line containing “whatsapp” still counts. Other plan features are unchanged.
 
 - **The date calendar is a 7-day week on iPhone as well as Android** (branch `fix/date-field-calendar-grid`, not deployed). After the first date-field change, iPhone Safari drew the month as one vertical column (Mon, Tue, Wed, then 1, 2, 3…). The calendar now uses a bundled stylesheet with a fixed 1/7-width wrap, not an inline CSS grid, so it stays seven columns, compact in the popover, and marks the selected day and today. Nothing was merged or deployed.
 
