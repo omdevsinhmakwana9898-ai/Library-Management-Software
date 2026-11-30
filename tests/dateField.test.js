@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { addDays } from '../src/utils/billingCycle.js';
 import { validatePaidOn } from '../src/utils/dateUtils.js';
 import {
+  applyDateMask,
+  caretFromDigitCount,
   commitTypedDate,
   dateInRange,
   formatDisplayDate,
@@ -23,6 +25,46 @@ test('parses day-first typed dates including short and dashed forms', () => {
   assert.equal(parseDisplayDate('2026-11-25'), '2026-11-25');
   assert.equal(formatDisplayDate('2026-11-25'), '25/11/2026');
   assert.equal(formatTypingDate('25112026'), '25/11/2026');
+});
+
+test('the typing mask always inserts slashes after the day and the month', () => {
+  assert.equal(formatTypingDate('01122026'), '01/12/2026');
+  assert.equal(formatTypingDate('0112'), '01/12');
+  assert.equal(formatTypingDate('011'), '01/1');
+  assert.equal(formatTypingDate('01/122026'), '01/12/2026');
+  assert.equal(formatTypingDate('01/122'), '01/12/2');
+  assert.equal(formatTypingDate('1/12/2026'), '1/12/2026');
+  assert.equal(formatTypingDate('25-11-2026'), '25/11/2026');
+  assert.equal(formatTypingDate('25.11.2026'), '25/11/2026');
+  assert.equal(formatTypingDate('01122026999'), '01/12/2026');
+  assert.equal(formatTypingDate('01/12/'), '01/12/');
+  assert.equal(formatTypingDate('abc01xyz122026'), '01/12/2026');
+
+  let value = '';
+  let caret = 0;
+  for (const ch of '01122026') {
+    const raw = value + ch;
+    const result = applyDateMask(value, raw, raw.length);
+    value = result.value;
+    caret = result.caret;
+  }
+  assert.equal(value, '01/12/2026');
+  assert.equal(caret, 10);
+
+  const pasted = applyDateMask('', '1/12/2026', 9);
+  assert.equal(pasted.value, '1/12/2026');
+  assert.equal(parseDisplayDate(pasted.value), '2026-12-01');
+
+  const replaced = applyDateMask('30/11/2026', '01122026', 8);
+  assert.equal(replaced.value, '01/12/2026');
+
+  const afterSlash = applyDateMask('01/12/2026', '01/122026', 5);
+  assert.equal(afterSlash.value, '01/12/026');
+  assert.equal(afterSlash.caret, caretFromDigitCount('01/12/026', 3));
+
+  const mid = applyDateMask('01/12/2026', '01/132/2026', 5);
+  assert.equal(mid.value, '01/13/2202');
+  assert.equal(mid.caret, caretFromDigitCount('01/13/2202', 4));
 });
 
 test('rejects impossible calendar dates such as 25/13/2026', () => {
