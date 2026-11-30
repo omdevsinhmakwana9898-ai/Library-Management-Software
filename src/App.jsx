@@ -37,6 +37,7 @@ import { WhatsAppBanner } from './components/WhatsAppBanner';
 import { LibraryOsProfile } from './components/profile/LibraryOsProfile';
 import { LockScreen, LockedDashboard } from './components/profile/LockScreen';
 import { isLibraryLocked, isSectionAllowedWhenLocked } from './utils/subscriptionLock';
+import { resetPageScroll } from './utils/resetPageScroll';
 
 function hashHasTicket() {
   try {
@@ -399,8 +400,15 @@ const LibraryWorkspace = ({ libraryId, libraryName, readOnly = false, lockedStaf
     } else {
       clearCacheScope();
     }
+    resetPageScroll();
     setReady(true);
   }, [libraryId, readOnly, onBack, isOffline]);
+
+  // Phone layouts scroll the document (not .page-scroller). Opening a library
+  // from the Super Admin list must not keep that list's scroll position.
+  React.useLayoutEffect(() => {
+    if (ready) resetPageScroll();
+  }, [ready, libraryId]);
 
   if (!ready) return null;
   return (

@@ -162,7 +162,7 @@ export const BulkStudentModal = ({ isOpen, onClose }) => {
   const canAdmitNow = maxCapacity === Infinity ? requestedNum : Math.min(requestedNum, maxCapacity);
   const remaining = Math.max(0, requestedNum - canAdmitNow);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (requestedNum <= 0) {
       toast.error("Please enter a valid quantity.");
@@ -305,7 +305,7 @@ export const BulkStudentModal = ({ isOpen, onClose }) => {
 
     // Submit to context
     const directBatch = batch.filter(b => !b.isWaitlistOnly);
-    const result = addBulkStudents(directBatch, false); 
+    const result = await addBulkStudents(directBatch, false);
     
     // Note: Waitlist is handled manually here because they don't have direct admissions
     const waitlistBatch = batch.filter(b => b.isWaitlistOnly);

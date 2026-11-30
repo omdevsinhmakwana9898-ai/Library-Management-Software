@@ -8,7 +8,8 @@ import { calculatePricing, planPricingUnit, durationUnitWord } from '../../utils
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
-import { periodEndDate, validatePaidOn } from '../../utils/dateUtils';
+import { DateField } from '../DateField';
+import { joiningDateMax, periodEndDate, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
 import { effectiveCycleConfig, firstAdmissionCharge, addDays } from '../../utils/billingCycle';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
 import { api } from '../../utils/api';
@@ -448,8 +449,8 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     if (isFixed && !seatNo) errs.seatNo = "Physical seat allocation is required for Fixed desks.";
     const paidOnError = validatePaidOn(paidOn, todayStr);
     if (paidOnError) errs.paidOn = paidOnError;
-    if (!joiningDate) errs.joiningDate = "Enter the period start date.";
-    else if (joiningDate > todayStr) errs.joiningDate = "Period start cannot be in the future.";
+    const joiningError = validateJoiningDate(joiningDate, todayStr);
+    if (joiningError) errs.joiningDate = joiningError;
     if (!paymentMethod) errs.paymentMethod = "Please select a payment method.";
     if (paymentMethod === 'Split') {
       const splitCheck = validateSplitPayment(splitBreakdown, netPayable);
@@ -569,7 +570,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       expiryDate: calculatedExpiry
     };
 
-    const res = addStudent(studentData);
+    const res = await addStudent(studentData);
     if (res && res.student) {
       // Claim the already-uploaded files for this student so a student-scoped fetch can verify ownership.
       await Promise.all(docFiles.map((f) => api.updateDocumentMeta(f.storageKey, { studentId: res.student.id }).catch(() => {})));
@@ -1045,15 +1046,28 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label" style={{ fontSize: '12px' }}>Period start / joining date</label>
-                    <input type="date" className="form-input" value={joiningDate} max={todayStr} onChange={(e) => {
-                      setJoiningDate(e.target.value);
-                      if (proRateApplied) setBaseAmount(Number(suggestedBase));
-                    }} />
+                    <DateField
+                      className="form-input"
+                      aria-label="Period start / joining date"
+                      value={joiningDate}
+                      max={joiningDateMax(todayStr)}
+                      onChange={(next) => {
+                        setJoiningDate(next);
+                        if (proRateApplied) setBaseAmount(Number(suggestedBase));
+                      }}
+                    />
                     {errors.joiningDate && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.joiningDate}</span>}
                   </div>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label" style={{ fontSize: '12px' }}>Payment date</label>
-                    <input type="date" className="form-input" value={paidOn} max={todayStr} min={addDays(todayStr, -60)} onChange={(e) => setPaidOn(e.target.value)} />
+                    <DateField
+                      className="form-input"
+                      aria-label="Payment date"
+                      value={paidOn}
+                      max={todayStr}
+                      min={addDays(todayStr, -60)}
+                      onChange={setPaidOn}
+                    />
                     <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>The day the fee was paid. It can differ from the period start.</span>
                     {errors.paidOn && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.paidOn}</span>}
                   </div>

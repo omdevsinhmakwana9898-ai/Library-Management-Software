@@ -2,7 +2,7 @@
 // Libraries with no subscription keep working (existing installs). Only libraries that
 // have a subscription record are locked when unpaid / trial ended / cancelled / expired.
 import { Library } from './models.js';
-import { SoftwarePlan, libraryLimits } from './plans.js';
+import { SoftwarePlan, libraryLimits, whatsappIncluded } from './plans.js';
 
 const LOCKED = new Set(['pending_payment', 'awaiting_payment', 'expired', 'cancelled', 'past_due']);
 const OPEN = new Set(['active', 'trialing']);
@@ -173,9 +173,20 @@ export function featureKeys(features = []) {
 
 export function planHasFeature(plan, feature) {
   if (!plan) return true; // no plan → no feature restrictions
+  const want = String(feature).toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  // WhatsApp follows the same rule as the catalog label (whatsappIncluded):
+  // explicit whatsappEntitlement wins; otherwise a feature line containing
+  // "whatsapp" counts. A blank feature list still means every feature is included.
+  if (want === 'whatsapp') {
+    if (plan.whatsappEntitlement === true || plan.whatsappEntitlement === false) {
+      return whatsappIncluded(plan);
+    }
+    const keys = featureKeys(plan.features);
+    if (!keys.length) return true;
+    return whatsappIncluded(plan);
+  }
   const keys = featureKeys(plan.features);
   if (!keys.length) return true; // blank features = everything included
-  const want = String(feature).toLowerCase().replace(/[^a-z0-9]+/g, '_');
   return keys.some(k => k === want || k.includes(want) || want.includes(k));
 }
 

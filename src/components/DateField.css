@@ -1,0 +1,240 @@
+/* DateField calendar. Uses a flex wrap with a fixed 1/7 width, not CSS grid:
+   on iPhone Safari the previous inline grid painted as a single vertical column.
+   The popup is absolutely positioned on the field so it scrolls with it, without
+   a fixed position + scroll listener (which jumped in small steps). */
+.date-field {
+  position: relative;
+  width: 100%;
+  overflow: visible;
+}
+.date-field.is-open {
+  z-index: 40;
+}
+.date-field-cal {
+  position: absolute;
+  z-index: 40;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  background: #fff;
+  border: 1px solid var(--border-strong, #cbd5e1);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.18);
+  padding: 12px;
+}
+.date-field-cal.is-below {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+.date-field-cal.is-above {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.date-field-cal-nav {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: row;
+  flex-direction: row;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  gap: 8px;
+}
+
+.date-field-cal-nav-btn {
+  display: inline-flex !important;
+  -webkit-flex: 0 0 40px;
+  flex: 0 0 40px;
+  width: 40px !important;
+  min-width: 40px !important;
+  max-width: 40px !important;
+  min-height: 40px !important;
+  height: 40px;
+  padding: 0 !important;
+}
+
+.date-field-cal-title {
+  -webkit-flex: 1 1 auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px !important;
+  height: 40px;
+  padding: 0 6px !important;
+  margin: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.date-field-cal-title[aria-expanded="true"] {
+  background: #f1f5f9;
+}
+
+.date-field-cal-week,
+.date-field-cal-days {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.date-field-cal-week {
+  margin-bottom: 4px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #64748b);
+}
+
+.date-field-cal-week > *,
+.date-field-cal-days > * {
+  box-sizing: border-box;
+  -webkit-flex: 0 0 14.285714%;
+  flex: 0 0 14.285714%;
+  width: 14.285714% !important;
+  max-width: 14.285714% !important;
+  min-width: 0 !important;
+}
+
+.date-field-cal-dow {
+  padding: 2px 0;
+}
+
+.date-field-cal-empty {
+  height: 36px;
+}
+
+.date-field-cal-day {
+  display: -webkit-inline-flex !important;
+  display: inline-flex !important;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  height: 36px;
+  min-height: 36px !important;
+  max-height: 36px;
+  padding: 0 !important;
+  margin: 0;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary, #0f172a);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.date-field-cal-day.is-today:not(.is-selected) {
+  border-color: var(--brand-primary, #111827);
+  font-weight: 700;
+}
+
+.date-field-cal-day.is-selected {
+  background: var(--brand-primary, #111827);
+  color: #fff;
+  border-color: var(--brand-primary, #111827);
+  font-weight: 700;
+}
+
+.date-field-cal-day.is-selected.is-today {
+  box-shadow: inset 0 0 0 2px #fff;
+}
+
+.date-field-cal-day:disabled,
+.date-field-cal-day.is-out {
+  color: #cbd5e1;
+  cursor: not-allowed;
+}
+
+.date-field-cal-picker {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.date-field-cal-year-label {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #64748b);
+}
+
+.date-field-cal-year {
+  width: 100%;
+  min-height: 40px !important;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong, #cbd5e1);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 16px;
+  color: var(--text-primary, #0f172a);
+}
+
+.date-field-cal-months {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.date-field-cal-months > .date-field-cal-month {
+  box-sizing: border-box;
+  -webkit-flex: 0 0 33.333333%;
+  flex: 0 0 33.333333%;
+  width: 33.333333% !important;
+  max-width: 33.333333% !important;
+  min-width: 0 !important;
+  display: inline-flex !important;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  min-height: 40px !important;
+  height: 40px;
+  margin: 0;
+  padding: 0 !important;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary, #0f172a);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.date-field-cal-month.is-selected {
+  background: var(--brand-primary, #111827);
+  color: #fff;
+}
+
+.date-field-cal-month:disabled {
+  color: #cbd5e1;
+  cursor: not-allowed;
+}

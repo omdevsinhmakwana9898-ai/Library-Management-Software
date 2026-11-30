@@ -12,6 +12,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { WhatsAppMessages } from './WhatsAppMessages';
 import { WhatsAppSendModal, WhatsAppPersonalSend } from './WhatsAppSendModal';
 import { NumericInput } from './NumericInput';
+import { DateField } from './DateField';
 import { ShiftManagerModal } from './Modals/ShiftManagerModal';
 import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { BulkStudentModal } from './Modals/BulkStudentModal';
@@ -21,7 +22,7 @@ import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
 import { PaymentProofFields, PaymentProofViewer } from './PaymentProofFields';
 import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../utils/paymentProof';
-import { getSubscriptionStatus, validatePaidOn, renewalPeriodForStudent, isMoreThanOneMonthLate } from '../utils/dateUtils';
+import { getSubscriptionStatus, joiningDateMax, validateJoiningDate, validatePaidOn, renewalPeriodForStudent, isMoreThanOneMonthLate } from '../utils/dateUtils';
 import { getDocumentBlob, deleteDocumentBlob, saveDocumentBlobNow } from '../utils/idbStorage';
 import { uploadAttachmentFile, makeAttachmentKey, isPdfAttachment } from '../utils/attachmentUpload';
 import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments } from '../utils/studentDocuments';
@@ -638,7 +639,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     setIsRenewModalOpen(true);
   };
 
-  const handleExecuteRenewal = (e) => {
+  const handleExecuteRenewal = async (e) => {
     e.preventDefault();
     if (!selectedStudent) return;
     if (!renewPaymentMethod) {
@@ -679,6 +680,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       toast.error(paidOnError);
       return;
     }
+    if (renewChoice === 'fresh') {
+      const joiningError = validateJoiningDate(renewFreshStart, todayStr);
+      if (joiningError) {
+        toast.error(joiningError);
+        return;
+      }
+    }
     const plan = plans.find(p => p.id === renewPlanId) || plans[0];
     const period = renewalPeriodForStudent(selectedStudent, {
       paidOn: renewPaidOn,
@@ -691,7 +699,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     const startStr = period.start;
     const expiryStr = period.end;
     
-    const result = renewSubscription(selectedStudent.id, {
+    const result = await renewSubscription(selectedStudent.id, {
       planId: plan.id,
       planName: `${plan.name} (${formatDurationLabel(renewDuration, planPricingUnit(plan))})`,
       shiftId: renewShiftId || plan.shiftIds?.[0] || selectedStudent.shiftId,
@@ -735,7 +743,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     return { amount: r.amount, days: r.remainingDays, oldFee, newFee, totalDays, newPlanId: newPlan.id, moveDate: todayStr, paidUntil: selectedStudent.expiryDate, suggestedAmount: r.amount };
   })();
 
-  const handleExecuteSeatChange = (e) => {
+  const handleExecuteSeatChange = async (e) => {
     e.preventDefault();
     if (!selectedStudent || !newSeatNo || !newShiftId || !newBlockId || !newSeatTypeId) return;
     const effectiveBranchId = relocateBranchId || selectedStudent.branchId;
@@ -761,7 +769,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       collect: relocCollect, method: relocMethod, referenceNo: relocReferenceNo,
       paymentProofs: relocCollect ? relocProofs : [],
     } : null;
-    const success = changeSeat(selectedStudent.id, newBlockId, newSeatTypeId, newSeatNo, seatChangeReason, newShiftId, effectiveBranchId, priceChange);
+    const success = await changeSeat(selectedStudent.id, newBlockId, newSeatTypeId, newSeatNo, seatChangeReason, newShiftId, effectiveBranchId, priceChange);
     if (success !== false) {
       toast.success(`Desk for ${selectedStudent.name} updated to ${newSeatNo}`);
       setIsSeatModalOpen(false);
@@ -806,7 +814,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     setIsBulkRenewModalOpen(true);
   };
 
-  const handleExecuteBulkRenewal = (e) => {
+  const handleExecuteBulkRenewal = async (e) => {
     e.preventDefault();
     if (bulkRenewTarget.length === 0) return;
     if (!renewPaymentMethod) {
@@ -839,13 +847,20 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       toast.error(paidOnError);
       return;
     }
+    if (renewChoice === 'fresh') {
+      const joiningError = validateJoiningDate(renewFreshStart, todayStr);
+      if (joiningError) {
+        toast.error(joiningError);
+        return;
+      }
+    }
 
     let successCount = 0;
     let skippedCount = 0;
 
-    bulkRenewTarget.forEach(id => {
+    for (const id of bulkRenewTarget) {
       const s = students.find(st => st.id === id);
-      if (!s) return;
+      if (!s) continue;
 
       let planToApply = null;
       let appliedAmount = renewAmount;
@@ -855,7 +870,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       } else {
         planToApply = plans.find(p => p.id === renewPlanId) || plans[0];
       }
-      if (!planToApply) return;
+      if (!planToApply) continue;
 
       const period = renewalPeriodForStudent(s, {
         paidOn: renewPaidOn,
@@ -873,10 +888,10 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
 
       if (isDuplicate) {
         skippedCount++;
-        return;
+        continue;
       }
 
-      const result = renewSubscription(id, {
+      const result = await renewSubscription(id, {
         planId: planToApply.id,
         planName: `${planToApply.name} (${formatDurationLabel(renewDuration, planPricingUnit(planToApply))})`,
         shiftId: renewShiftId || planToApply.shiftId,
@@ -899,7 +914,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       } else {
         successCount++;
       }
-    });
+    }
     
     if (skippedCount > 0) {
       toast.success(`Renewed ${successCount} students. Skipped ${skippedCount} students (already active or duplicate).`);
@@ -1875,11 +1890,17 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   <PaymentProofFields value={renewProofs} onChange={setRenewProofs} mode={proofMode} showRequiredError={renewProofError} />
                   <div className="form-group">
                     <label className="form-label">Payment date</label>
-                    <input type="date" className="form-input" value={renewPaidOn} max={todayStr} min={addDays(todayStr, -60)} onChange={(e) => {
-                      const next = e.target.value;
-                      setRenewPaidOn(next);
-                      setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
-                    }} />
+                    <DateField
+                      className="form-input"
+                      aria-label="Payment date"
+                      value={renewPaidOn}
+                      max={todayStr}
+                      min={addDays(todayStr, -60)}
+                      onChange={(next) => {
+                        setRenewPaidOn(next);
+                        setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
+                      }}
+                    />
                   </div>
                   {bulkRenewTarget.some(id => isMoreThanOneMonthLate(students.find(st => st.id === id)?.expiryDate, renewPaidOn)) && (
                     <fieldset style={{ border: '1px solid var(--border-light)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
@@ -1893,7 +1914,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                         Start fresh from chosen date
                       </label>
                       {renewChoice === 'fresh' && (
-                        <input type="date" className="form-input" value={renewFreshStart} onChange={(e) => setRenewFreshStart(e.target.value)} />
+                        <DateField
+                          className="form-input"
+                          aria-label="Start fresh from chosen date"
+                          value={renewFreshStart}
+                          max={joiningDateMax(todayStr)}
+                          onChange={setRenewFreshStart}
+                        />
                       )}
                       <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Students who are not more than a month late still continue from the day after their current end date.</span>
                     </fieldset>
@@ -2058,11 +2085,17 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
                         <div className="form-group" style={{ marginBottom: 0 }}>
                           <label className="form-label">Payment date</label>
-                          <input type="date" className="form-input" value={renewPaidOn} max={todayStr} min={addDays(todayStr, -60)} onChange={(e) => {
-                            const next = e.target.value;
-                            setRenewPaidOn(next);
-                            setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
-                          }} />
+                          <DateField
+                      className="form-input"
+                      aria-label="Payment date"
+                      value={renewPaidOn}
+                      max={todayStr}
+                      min={addDays(todayStr, -60)}
+                      onChange={(next) => {
+                        setRenewPaidOn(next);
+                        setRenewFreshStart(prev => prev === renewPaidOn ? next : prev);
+                      }}
+                    />
                           <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>The day the student paid. This can be earlier than the new period.</span>
                         </div>
                         {longGap && (
@@ -2077,7 +2110,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                               Start fresh from chosen date
                             </label>
                             {renewChoice === 'fresh' && (
-                              <input type="date" className="form-input" value={renewFreshStart} onChange={(e) => setRenewFreshStart(e.target.value)} />
+                              <DateField
+                          className="form-input"
+                          aria-label="Start fresh from chosen date"
+                          value={renewFreshStart}
+                          max={joiningDateMax(todayStr)}
+                          onChange={setRenewFreshStart}
+                        />
                             )}
                           </fieldset>
                         )}
@@ -2387,7 +2426,14 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   </div>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">Extended Due Date</label>
-                    <input type="date" className="form-input" value={extendDate} min={selectedStudent.expiryDate} onChange={e => setExtendDate(e.target.value)} required />
+                    <DateField
+                      className="form-input"
+                      aria-label="Extended Due Date"
+                      value={extendDate}
+                      min={selectedStudent.expiryDate}
+                      onChange={setExtendDate}
+                      required
+                    />
                   </div>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">Reason for Extension</label>
