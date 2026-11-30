@@ -11,6 +11,7 @@ import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
 import { DateField } from '../DateField';
 import { joiningDateMax, periodEndDate, periodEndWithExtraDays, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
+import { PeriodValidUntil } from '../PeriodValidUntil';
 import { cycleConfig, effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, durationWithAddonQuote, customDatesQuote, formatPriceBreakdown, addDays } from '../../utils/billingCycle';
 import { DurationEntry, DurationModeToggle } from '../DurationEntry';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
@@ -1164,7 +1165,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                           <span>
                             {proRateApplied
                               ? ((admitAddonMonths > 0 || admitAddonDays > 0)
-                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap first, then the add-on. Service period: ${quote.start} to ${quote.end}. Leave unticked to keep a full period from the joining date.`
+                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap first, then the add-on. Leave unticked to keep a full period from the joining date.`
                                 : `Align to library cycle: charge only the pro-rated ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after that. Leave unticked to keep a full period from the joining date.`)
                               : `Align to library cycle: by default charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after the gap. Leave unticked to keep a full period from the joining date.`}
                           </span>
@@ -1246,12 +1247,6 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
-                    <span style={{ fontSize: '13px', fontWeight: 600 }}>Total Payable</span>
-                    <span style={{ fontSize: '18px', fontWeight: 700, color: 'var(--brand-primary)' }}>
-                      ₹{netPayable.toLocaleString()}
-                    </span>
-                  </div>
                   {(() => {
                     const start = joiningDate || todayStr;
                     const selected = plans.find(p => p.id === planId);
@@ -1280,13 +1275,32 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       });
                       end = quote?.end;
                     }
-                    if (!end) return null;
                     const text = formatPriceBreakdown(quote);
+                    if (!end && !text) {
+                      return (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
+                          <div style={{ fontSize: '13px', fontWeight: 600 }}>Total Payable</div>
+                          <span style={{ fontSize: '18px', fontWeight: 700, color: 'var(--brand-primary)' }}>₹{netPayable.toLocaleString()}</span>
+                        </div>
+                      );
+                    }
                     return (
-                      <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px', marginTop: '8px' }}>
-                        Service period: <strong>{start}</strong> to <strong>{end}</strong>
-                        {text ? <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div> : null}
-                      </div>
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
+                          <div>
+                            <div style={{ fontSize: '13px', fontWeight: 600 }}>Total Payable</div>
+                            <PeriodValidUntil end={end} />
+                          </div>
+                          <span style={{ fontSize: '18px', fontWeight: 700, color: 'var(--brand-primary)' }}>
+                            ₹{netPayable.toLocaleString()}
+                          </span>
+                        </div>
+                        {text ? (
+                          <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px', marginTop: '8px' }}>
+                            <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div>
+                          </div>
+                        ) : null}
+                      </>
                     );
                   })()}
                 </div>

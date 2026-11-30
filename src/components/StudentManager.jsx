@@ -23,6 +23,7 @@ import { ReferenceField } from './ReferenceField';
 import { PaymentProofFields, PaymentProofViewer } from './PaymentProofFields';
 import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../utils/paymentProof';
 import { getSubscriptionStatus, joiningDateMax, validateJoiningDate, validatePaidOn, renewalPeriodForStudent, isMoreThanOneMonthLate, calculateRenewalStartDate, periodEndDate, periodEndWithExtraDays } from '../utils/dateUtils';
+import { PeriodValidUntil } from './PeriodValidUntil';
 import { getDocumentBlob, deleteDocumentBlob, saveDocumentBlobNow } from '../utils/idbStorage';
 import { uploadAttachmentFile, makeAttachmentKey, isPdfAttachment } from '../utils/attachmentUpload';
 import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments, visibleDocumentTypes, otherDocumentAreaGroups, isOtherDocumentType } from '../utils/studentDocuments';
@@ -2229,7 +2230,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                           <span>
                             {renewAlign
                               ? ((renewAddonMonths > 0 || renewAddonDays > 0)
-                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap first, then the add-on. Service period: ${quote.start} to ${quote.end}. Leave unticked to keep this student's own dates.`
+                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap first, then the add-on. Leave unticked to keep this student's own dates.`
                                 : `Align to library cycle: charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after that. Leave unticked to keep this student's own dates.`)
                               : `Align to library cycle: by default charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after the gap. Leave unticked to keep this student's own dates.`}
                           </span>
@@ -2264,10 +2265,11 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                     const longGap = isMoreThanOneMonthLate(selectedStudent.expiryDate, renewPaidOn);
                     return (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
-                        <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px' }}>
-                          Service period: <strong>{period.start}</strong> to <strong>{period.end}</strong>
-                          {text ? <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div> : null}
-                        </div>
+                        {text ? (
+                          <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px' }}>
+                            <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div>
+                          </div>
+                        ) : null}
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }} className="renew-pay-grid">
                           <div className="form-group" style={{ marginBottom: 0 }}>
                             <label className="form-label">Payment date</label>
@@ -2411,8 +2413,11 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                     <div className="form-group"><label className="form-label">Discount (₹)</label><NumericInput className="form-input" value={renewDiscount} onChange={(e) => setRenewDiscount(Number(e.target.value))} /></div>
                     <div className="form-group"><label className="form-label">Fine (₹)</label><NumericInput className="form-input" value={renewFine} onChange={(e) => setRenewFine(Number(e.target.value))} /></div>
                   </div>
-                  <div style={{ background: 'var(--bg-main)', padding: '16px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px' }}>
-                    <span style={{ fontWeight: 600 }}>Total Fee:</span>
+                  <div style={{ background: 'var(--bg-main)', padding: '16px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '16px' }}>
+                    <div>
+                      <div style={{ fontWeight: 600 }}>Total Fee:</div>
+                      <PeriodValidUntil end={renewalPeriodForStudent(selectedStudent, renewPeriodOptions(plans.find(p => p.id === renewPlanId))).end} />
+                    </div>
                     <span style={{ fontSize: '20px', fontWeight: 800, color: '#10b981' }}>₹{(renewAmount - renewDiscount + renewFine).toLocaleString()}</span>
                   </div>
                 </div>
