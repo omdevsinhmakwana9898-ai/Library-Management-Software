@@ -2,6 +2,8 @@
 
 ## 2026-11-30 (IST)
 
+- **The date calendar closes when you tap outside it or into the date field** (branch `fix/date-field-calendar-dismiss`). On a phone, opening the calendar and then tapping the date box to type left the popup open over the numeric keyboard. The calendar now opens only from the calendar icon. Tapping or clicking outside the popup (including the text field) closes it, as does Escape. Taps inside the month and year picker do not close it, and choosing a day still does. Nothing was merged or deployed.
+
 - **Period start can be a future date, up to one year ahead** (branch `fix/date-field-range-on-complete`). New Admission no longer blocks a joining date after today, and the calendar is not capped at today, so a December 2026 start can be typed or tapped. Renew “start fresh from chosen date” has the same one-year cap. The period end is still calculated from that start. Payment date is unchanged (today or up to 60 days ago, not the future). The API was already not rejecting a future start date, so no server change was needed. Nothing was merged or deployed.
 
 - **Period start no longer warns that today is outside the allowed range** (branch `fix/date-field-range-on-complete`). In New Admission, typing the joining date on a phone could show "That date is outside the allowed range. The last valid date was kept." even when the field showed today's date (30/11/2026) and payment date below was fine. Range is now checked only after a complete dd/mm/yyyy, dates are compared as local YYYY-MM-DD strings (not UTC Date objects), and the warning clears once the value is valid. The last valid date was already kept, so Process Admission was not blocked by this warning. Nothing was merged or deployed.

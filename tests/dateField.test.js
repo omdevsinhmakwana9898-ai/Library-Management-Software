@@ -166,6 +166,11 @@ test('admission, renewal and fee date fields use DateField and never a native ty
   assert.match(dateField, /aria-label="Year"/);
   assert.match(dateField, /dateInRange/);
   assert.match(dateField, /e\.currentTarget\.value/);
+  assert.match(dateField, /pointerdown/);
+  assert.match(dateField, /touchstart/);
+  assert.match(dateField, /buttonRef/);
+  assert.match(dateField, /The calendar opens only from this icon button/);
+  assert.match(dateField, /onFocus=\{\(\) => \{[\s\S]*setOpen\(false\)/);
   assert.match(dateField, /<select/);
   assert.match(dateFieldCss, /date-field-cal-month/);
   assert.match(dateFieldCss, /min-height:\s*40px/);

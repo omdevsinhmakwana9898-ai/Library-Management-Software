@@ -57,6 +57,7 @@ export function DateField({
   const [popover, setPopover] = useState({ top: 0, left: 0, width: 280 });
   const wrapRef = useRef(null);
   const popoverRef = useRef(null);
+  const buttonRef = useRef(null);
   const focusedRef = useRef(false);
 
   useEffect(() => {
@@ -81,22 +82,37 @@ export function DateField({
       setPopover({ top, left, width });
     };
     place();
+    // Close on a tap/click outside the popover and outside the calendar icon.
+    // The text input is intentionally not treated as "inside": tapping it to type
+    // must close the calendar (otherwise it stays over the phone keyboard).
+    const isCalendarChrome = (target) => {
+      const node = target instanceof Node ? target : null;
+      if (!node) return false;
+      if (popoverRef.current?.contains(node)) return true;
+      if (buttonRef.current?.contains(node)) return true;
+      return false;
+    };
     const onDoc = (e) => {
-      if (wrapRef.current?.contains(e.target)) return;
-      if (popoverRef.current?.contains(e.target)) return;
+      if (isCalendarChrome(e.target)) return;
       setOpen(false);
+      setPicking(false);
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        setPicking(false);
+      }
     };
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
-    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('pointerdown', onDoc, true);
+    document.addEventListener('touchstart', onDoc, true);
     document.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
-      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('pointerdown', onDoc, true);
+      document.removeEventListener('touchstart', onDoc, true);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
@@ -124,6 +140,7 @@ export function DateField({
     setOpen(false);
   };
 
+  // The calendar opens only from this icon button — never from focusing the text input.
   const openCalendar = () => {
     if (disabled) return;
     setView(yearMonthFrom(value));
@@ -170,7 +187,17 @@ export function DateField({
           aria-label={ariaLabel}
           aria-invalid={hint ? 'true' : 'false'}
           aria-describedby={hint ? `${id || name || 'date'}-hint` : undefined}
-          onFocus={() => { focusedRef.current = true; }}
+          onFocus={() => {
+            focusedRef.current = true;
+            // Typing uses this field; never open the calendar from focus, and
+            // close it if it was already open (e.g. after the calendar icon).
+            setOpen(false);
+            setPicking(false);
+          }}
+          onPointerDown={() => {
+            setOpen(false);
+            setPicking(false);
+          }}
           onChange={(e) => {
             const next = formatTypingDate(e.target.value);
             setText(next);
@@ -204,6 +231,7 @@ export function DateField({
         />
         <button
           type="button"
+          ref={buttonRef}
           className="date-field-calendar-btn"
           aria-label="Open calendar"
           aria-expanded={open}
