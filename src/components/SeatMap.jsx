@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useHistoryLayer } from '../utils/useBackClose';
 import ReactDOM from 'react-dom';
 import { useLibrary } from '../context/LibraryContext';
 import { MoreVertical, Plus, Trash2, Settings, CheckCircle2, X, AlertCircle, Building2 } from 'lucide-react';
@@ -150,6 +151,9 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
 
   // Add Seats Modal State (Post-Setup)
   const [isAddSeatsModalOpen, setIsAddSeatsModalOpen] = useState(false);
+  useHistoryLayer(selectedDesk, setSelectedDesk);
+  useHistoryLayer(photoPreview, setPhotoPreview);
+  useHistoryLayer(isAddSeatsModalOpen, setIsAddSeatsModalOpen);
   const [targetAddBranchId, setTargetAddBranchId] = useState('');
   const [targetAddSectionId, setTargetAddSectionId] = useState('');
   const [targetAddSeatTypeId, setTargetAddSeatTypeId] = useState('');

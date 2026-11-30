@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useHistoryLayer } from '../utils/useBackClose';
 import toast from 'react-hot-toast';
 import { RefreshCw, Search, Lock } from 'lucide-react';
 import { api } from '../utils/api';
@@ -18,6 +19,7 @@ export const SupportDesk = ({ libraries = [], onAccessLibrary }) => {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [open, setOpen] = useState(null);
+  useHistoryLayer(open, setOpen);
   const [replyStatus, setReplyStatus] = useState('waiting_on_customer');
   const [note, setNote] = useState('');
   const [noteBusy, setNoteBusy] = useState(false);

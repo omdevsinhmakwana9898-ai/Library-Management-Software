@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useHistoryLayer } from '../utils/useBackClose';
 import {
   Users, ShieldCheck, ChevronDown, ChevronRight, RefreshCw, Clock
 } from 'lucide-react';
@@ -37,6 +38,7 @@ export function TeamAccess() {
   const [sharingId, setSharingId] = useState(null);
 
   const [logsOpen, setLogsOpen] = useState(false);
+  useHistoryLayer(logsOpen, setLogsOpen);
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState('');

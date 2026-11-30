@@ -1,5 +1,6 @@
 import { DocPreview } from '../DocPreview';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useHistoryLayer } from '../../utils/useBackClose';
 import { useLibrary } from '../../context/LibraryContext';
 import { X, UserPlus, ShieldAlert, AlertCircle, Clock, Check, RefreshCw } from 'lucide-react';
 import { NumericInput } from '../NumericInput';
@@ -66,6 +67,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const [previewUrls, setPreviewUrls] = useState({});
   const [previewDoc, setPreviewDoc] = useState(null);
   const [isDocPreviewOpen, setIsDocPreviewOpen] = useState(false);
+  useHistoryLayer(isDocPreviewOpen, setIsDocPreviewOpen);
   const docFiles = useMemo(() => allDocumentFiles(docGroups), [docGroups]);
   const docFileAttached = docFiles.length > 0;
 

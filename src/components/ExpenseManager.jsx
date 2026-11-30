@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useHistoryLayer } from '../utils/useBackClose';
 import { useLibrary } from '../context/LibraryContext';
 import { Receipt, PlusCircle, X, RefreshCw, Pencil } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -80,6 +81,9 @@ export const ExpenseManager = () => {
   const [paySaving, setPaySaving] = useState(false);
 
   const [editInstance, setEditInstance] = useState(null);
+  useHistoryLayer(isAddExpenseModalOpen, setIsAddExpenseModalOpen);
+  useHistoryLayer(payInstance, setPayInstance);
+  useHistoryLayer(editInstance, setEditInstance);
   const [editAmount, setEditAmount] = useState('');
   const [editSaving, setEditSaving] = useState(false);
 

@@ -17,8 +17,8 @@ import { ChangePasswordModal } from './auth/ChangePasswordModal';
 import { MySubscriptionModal } from './auth/MySubscriptionModal';
 import { MyProfileModal } from './auth/MyProfileModal';
 import { MySoftwarePlanModal } from './auth/MySoftwarePlanModal';
-import { initHistory, navTab, TAB_FROM_HASH } from './utils/appHistory';
-import { useBackClose } from './utils/useBackClose';
+import { initHistory, navTab, TAB_FROM_HASH, leaveNested } from './utils/appHistory';
+import { useHistoryLayer } from './utils/useBackClose';
 import { NotificationsCenter } from './components/NotificationsCenter';
 import { PreviousStudentRecords } from './components/PreviousStudentRecords';
 import { SetupWizard } from './components/SetupWizard';
@@ -60,7 +60,7 @@ const pageVariants = {
   exit: { opacity: 0 }
 };
 
-export const AppContent = () => {
+export const AppContent = ({ onLeaveLibrary = null } = {}) => {
   const { settings, hasPermission, currentStaff } = useLibrary();
   const { user, subscriptionAccess, refreshSession } = useAuth();
   const locked = isLibraryLocked(subscriptionAccess, user);
@@ -75,12 +75,30 @@ export const AppContent = () => {
     const t = TAB_FROM_HASH();
     return (t === 'support' || hashHasTicket()) ? 'contact' : 'home';
   });
+  const [whatsappPage, setWhatsappPage] = useState('messages');
   // Issue #1: browser Back/Forward move between screens. Old #/support links open Contact Us.
-  React.useEffect(() => initHistory(activeTab, (t) => {
+  const leaveLibRef = React.useRef(onLeaveLibrary);
+  leaveLibRef.current = onLeaveLibrary;
+  React.useEffect(() => initHistory(activeTab, (t, payload) => {
     if (t === 'support') { openSupportInProfile(setActiveTab, setProfileScreen); return; }
+    if (t === 'profile') {
+      setActiveTab('profile');
+      setProfileScreen(payload?.screen || 'home');
+      return;
+    }
+    if (t === 'whatsapp') {
+      setActiveTab('whatsapp');
+      if (payload?.page) setWhatsappPage(payload.page);
+      return;
+    }
     if (KNOWN_TABS.includes(t)) setActiveTab(t);
-  }), []); // eslint-disable-line react-hooks/exhaustive-deps
-  React.useEffect(() => { navTab(activeTab); }, [activeTab]);
+  }, onLeaveLibrary ? { onLeave: () => leaveLibRef.current && leaveLibRef.current(), scope: 'library' } : { scope: 'library' }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    const payload = activeTab === 'profile'
+      ? { screen: profileScreen }
+      : (activeTab === 'whatsapp' ? { page: whatsappPage } : undefined);
+    navTab(activeTab, payload);
+  }, [activeTab, profileScreen, whatsappPage]);
   React.useEffect(() => {
     if (activeTab !== 'support') return;
     openSupportInProfile(setActiveTab, setProfileScreen);
@@ -95,11 +113,11 @@ export const AppContent = () => {
     }
   }, []);
   React.useEffect(() => {
+    if (onLeaveLibrary) return undefined;
     const onStart = () => toast('You are on the first screen. Use Sign out to leave.', { id: 'back-at-start' });
     window.addEventListener('libos:back-at-start', onStart);
     return () => window.removeEventListener('libos:back-at-start', onStart);
-  }, []);
-  const [whatsappPage, setWhatsappPage] = useState('messages');
+  }, [onLeaveLibrary]);
   const canManageWhatsapp = !currentStaff || currentStaff.role === 'Admin' || currentStaff.role === 'Manager' || hasPermission('settings', 'manage') || hasPermission('settings', 'edit');
   // Deep links from anywhere (banner Reconnect, Settings shortcuts): navigateTo(tab, sub)
   React.useEffect(() => {
@@ -120,14 +138,15 @@ export const AppContent = () => {
   const [relocateActionStudent, setRelocateActionStudent] = useState(null);
   const [activeReceiptToPrint, setActiveReceiptToPrint] = useState(null);
   // Back closes these first (issue #1).
-  useBackClose(isNewStudentModalOpen, () => setIsNewStudentModalOpen(false));
-  useBackClose(!!selectedStudent, () => setSelectedStudent(null));
-  useBackClose(!!activeReceiptToPrint, () => setActiveReceiptToPrint(null));
+  useHistoryLayer(isNewStudentModalOpen, setIsNewStudentModalOpen);
+  useHistoryLayer(selectedStudent, setSelectedStudent);
+  useHistoryLayer(activeReceiptToPrint, setActiveReceiptToPrint);
   
   // Integrity deep-link action & Setup Wizard state
   const [settingsAction, setSettingsAction] = useState(null);
   const [isSetupWizardOpen, setIsSetupWizardOpen] = useState(false);
   const [isSetupWizardEditMode, setIsSetupWizardEditMode] = useState(false);
+  useHistoryLayer(isSetupWizardOpen, setIsSetupWizardOpen);
 
   const handlePrintReceipt = (receipt) => {
     setActiveReceiptToPrint(receipt);
@@ -348,9 +367,9 @@ const SessionBar = ({ libraryName, readOnly, onBack, isOffline = false, onSwitch
   const [subOpen, setSubOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [softwareOpen, setSoftwareOpen] = useState(false);
-  useBackClose(pwOpen, () => setPwOpen(false));
-  useBackClose(profileOpen, () => setProfileOpen(false));
-  useBackClose(softwareOpen, () => setSoftwareOpen(false));
+  useHistoryLayer(pwOpen, setPwOpen);
+  useHistoryLayer(profileOpen, setProfileOpen);
+  useHistoryLayer(softwareOpen, setSoftwareOpen);
   return (
     <>
     <div id="session-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 16px', fontSize: 12, background: readOnly ? '#fef3c7' : isOffline ? '#1e293b' : '#111827', color: readOnly ? '#92400e' : '#e5e7eb' }}>
@@ -389,7 +408,7 @@ const SessionBar = ({ libraryName, readOnly, onBack, isOffline = false, onSwitch
   );
 };
 
-const LibraryWorkspace = ({ libraryId, libraryName, readOnly = false, lockedStaffId = null, onBack, isOffline = false, onSwitchToCloud }) => {
+const LibraryWorkspace = ({ libraryId, libraryName, readOnly = false, lockedStaffId = null, onBack, onLeaveLibrary, isOffline = false, onSwitchToCloud }) => {
   const [ready, setReady] = useState(false);
   React.useLayoutEffect(() => {
     if (isOffline) {
@@ -417,7 +436,7 @@ const LibraryWorkspace = ({ libraryId, libraryName, readOnly = false, lockedStaf
       <div style={{ flex: 1, minHeight: 0 }}>
         <ErrorBoundary>
           <LibraryProvider key={`${libraryId || 'local'}-${readOnly}-${isOffline}`} readOnly={readOnly} lockedStaffId={lockedStaffId}>
-            <AppContent />
+            <AppContent onLeaveLibrary={onLeaveLibrary || onBack || undefined} />
           </LibraryProvider>
         </ErrorBoundary>
       </div>
@@ -455,31 +474,41 @@ const RoleRouter = () => {
   }
 
   if (user.role === 'superadmin') {
-    if (drill) {
-      return (
-        <LibraryWorkspace
-          libraryId={drill.library.libraryId}
-          libraryName={drill.library.name}
-          readOnly={drill.readOnly}
-          onBack={() => { setTenantContext({}); setDrill(null); }}
-        />
-      );
-    }
-    return <SuperAdminDashboard onOpenLibrary={(lib, readOnly) => setDrill({ library: lib, readOnly })} />;
+    return (
+      <>
+        <div hidden={!!drill} aria-hidden={!!drill || undefined}>
+          <SuperAdminDashboard onOpenLibrary={(lib, readOnly) => setDrill({ library: lib, readOnly })} />
+        </div>
+        {drill ? (
+          <LibraryWorkspace
+            libraryId={drill.library.libraryId}
+            libraryName={drill.library.name}
+            readOnly={drill.readOnly}
+            onBack={() => { if (!leaveNested()) { setTenantContext({}); setDrill(null); } }}
+            onLeaveLibrary={() => { setTenantContext({}); setDrill(null); }}
+          />
+        ) : null}
+      </>
+    );
   }
 
   if (user.role === 'partner' || user.role === 'agent') {
-    if (drill) {
-      return (
-        <LibraryWorkspace
-          libraryId={drill.library.libraryId}
-          libraryName={drill.library.name}
-          readOnly
-          onBack={() => { setTenantContext({}); setDrill(null); }}
-        />
-      );
-    }
-    return <PartnerPortal onOpenLibrary={(lib) => setDrill({ library: lib, readOnly: true })} />;
+    return (
+      <>
+        <div hidden={!!drill} aria-hidden={!!drill || undefined}>
+          <PartnerPortal onOpenLibrary={(lib) => setDrill({ library: lib, readOnly: true })} />
+        </div>
+        {drill ? (
+          <LibraryWorkspace
+            libraryId={drill.library.libraryId}
+            libraryName={drill.library.name}
+            readOnly
+            onBack={() => { if (!leaveNested()) { setTenantContext({}); setDrill(null); } }}
+            onLeaveLibrary={() => { setTenantContext({}); setDrill(null); }}
+          />
+        ) : null}
+      </>
+    );
   }
 
   return (
