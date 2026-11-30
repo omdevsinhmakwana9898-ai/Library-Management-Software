@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Calendar } from 'lucide-react';
 import {
+  applyDateMask,
   commitTypedDate,
   dateInRange,
   formatDisplayDate,
-  formatTypingDate,
   isoDay,
   monthGrid,
   monthSelectable,
@@ -60,10 +60,20 @@ export function DateField({
   const inputRef = useRef(null);
   const focusedRef = useRef(false);
   const openedByPointerRef = useRef(false);
+  const pendingCaretRef = useRef(null);
 
   useEffect(() => {
     if (!focusedRef.current) setText(formatDisplayDate(value));
   }, [value]);
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    const pos = pendingCaretRef.current;
+    if (el && pos != null) {
+      el.setSelectionRange(pos, pos);
+      pendingCaretRef.current = null;
+    }
+  }, [text]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -241,8 +251,14 @@ export function DateField({
             setPicking(false);
           }}
           onChange={(e) => {
-            const next = formatTypingDate(e.target.value);
-            setText(next);
+            const input = e.target;
+            const { value: next, caret } = applyDateMask(text, input.value, input.selectionStart);
+            pendingCaretRef.current = caret;
+            if (next === text) {
+              input.setSelectionRange(caret, caret);
+            } else {
+              setText(next);
+            }
             const parsed = parseDisplayDate(next);
             if (parsed && dateInRange(parsed, { min, max })) {
               setHint('');

@@ -48,21 +48,94 @@ export function parseDisplayDate(text) {
 }
 
 /**
- * Soft-format in-progress typing: digits-only "25112026" becomes "25/11/2026".
- * Strings that already have separators are only stripped of stray characters.
+ * Soft-format in-progress typing as dd, dd/mm, or dd/mm/yyyy.
+ * Non-digits are stripped and the value is capped at 8 digits, so "01122026"
+ * and the already-slashed "01/122026" both become "01/12/2026".
+ * A pasted value with valid-length parts, such as "1/12/2026", keeps that
+ * day/month/year structure (separators normalised to /).
  */
 export function formatTypingDate(text) {
   const raw = String(text || '');
   const cleaned = raw.replace(/[^\d/.\-]/g, '');
-  if (/^\d+$/.test(cleaned)) {
-    const d = cleaned.slice(0, 2);
-    const m = cleaned.slice(2, 4);
-    const y = cleaned.slice(4, 8);
-    if (cleaned.length <= 2) return d;
-    if (cleaned.length <= 4) return `${d}/${m}`;
-    return `${d}/${m}/${y}`;
+  const digits = cleaned.replace(/\D/g, '').slice(0, 8);
+  if (!digits) return '';
+
+  const hasSep = /[/.\-]/.test(cleaned);
+  const trailingSep = /[/.\-]$/.test(cleaned);
+  const parts = cleaned.split(/[/.\-]+/).filter(Boolean);
+  const dayOk = !parts[0] || /^\d{1,2}$/.test(parts[0]);
+  const monthOk = parts.length < 2 || /^\d{1,2}$/.test(parts[1]);
+  // When day and month are valid lengths, keep that structure and cap the year
+  // rather than re-chunking digits (so a paste of "1/12/2026" stays 1 Dec 2026).
+  if (hasSep && dayOk && monthOk && parts.length <= 3) {
+    let out = parts[0] || '';
+    if (parts.length >= 2) out += `/${parts[1]}`;
+    else if (trailingSep) out += '/';
+    if (parts.length >= 3) out += `/${parts[2].slice(0, 4)}`;
+    else if (trailingSep && parts.length === 2) out += '/';
+    return out;
   }
-  return cleaned;
+
+  const d = digits.slice(0, 2);
+  const m = digits.slice(2, 4);
+  const y = digits.slice(4, 8);
+  if (digits.length <= 2) return d;
+  if (digits.length <= 4) return `${d}/${m}`;
+  return `${d}/${m}/${y}`;
+}
+
+/** Count of digits in `text` before the character offset `caret`. */
+export function digitsBeforeCaret(text, caret) {
+  const s = String(text || '');
+  const i = Math.min(Math.max(0, Number(caret) || 0), s.length);
+  return s.slice(0, i).replace(/\D/g, '').length;
+}
+
+/** Character offset in a masked value after `digitCount` digits. */
+export function caretFromDigitCount(formatted, digitCount) {
+  if (digitCount <= 0) return 0;
+  const s = String(formatted || '');
+  let seen = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    if (/\d/.test(s[i])) {
+      seen += 1;
+      if (seen === digitCount) return i + 1;
+    }
+  }
+  return s.length;
+}
+
+/**
+ * Apply the typing mask after an input/paste/replacement, and return the
+ * formatted value plus a caret that stays with the digits the user edited.
+ * Backspacing a slash also deletes the digit before it, so the caret is not stuck.
+ */
+export function applyDateMask(prev, next, caret = String(next || '').length) {
+  const prevText = String(prev || '');
+  const raw = String(next || '');
+  const pos = Math.min(Math.max(0, Number.isFinite(Number(caret)) ? Number(caret) : raw.length), raw.length);
+  const prevDigits = prevText.replace(/\D/g, '');
+  const rawDigits = raw.replace(/\D/g, '');
+  let source = raw;
+  let digitCaret = digitsBeforeCaret(raw, pos);
+
+  // Only a single separator was removed (backspace/delete on a slash). Also
+  // drop the digit before it so the caret is not stuck on a re-inserted slash.
+  // A full replace/paste can also be shorter, so require the digit sequence
+  // to be unchanged and the length to have dropped by exactly one.
+  if (raw.length === prevText.length - 1 && rawDigits === prevDigits && rawDigits.length > 0) {
+    const removeAt = digitCaret - 1;
+    if (removeAt >= 0) {
+      const digs = rawDigits.split('');
+      digs.splice(removeAt, 1);
+      source = digs.join('');
+      digitCaret = removeAt;
+    }
+  }
+
+  const value = formatTypingDate(source);
+  const maxDigits = value.replace(/\D/g, '').length;
+  return { value, caret: caretFromDigitCount(value, Math.min(digitCaret, maxDigits)) };
 }
 
 const HINT_FORMAT = 'Use dd/mm/yyyy, for example 25/11/2026.';
