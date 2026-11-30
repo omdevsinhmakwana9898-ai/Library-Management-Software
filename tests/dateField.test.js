@@ -7,7 +7,10 @@ import {
   commitTypedDate,
   formatDisplayDate,
   formatTypingDate,
+  monthGrid,
+  monthSelectable,
   parseDisplayDate,
+  yearOptions,
 } from '../src/utils/dateField.js';
 
 test('parses day-first typed dates including short and dashed forms', () => {
@@ -60,6 +63,46 @@ test('a typed 25/11/2026 payment date is stored as YYYY-MM-DD and does not block
   assert.equal(validatePaidOn(afterTypo.iso, today), '');
 });
 
+
+test('each month has the correct number of days and starting weekday', () => {
+  const cases = [
+    // [year, month, days, Monday-first pad, first weekday]
+    [2024, 2, 29, 3, 'Thu'],
+    [2025, 2, 28, 5, 'Sat'],
+    [2026, 4, 30, 2, 'Wed'],
+    [2026, 1, 31, 3, 'Thu'],
+    [2026, 12, 31, 1, 'Tue'],
+    [2026, 11, 30, 6, 'Sun'],
+  ];
+  for (const [year, month, days, pad] of cases) {
+    const cells = monthGrid(year, month);
+    const leading = cells.findIndex(Boolean);
+    const numbers = cells.filter(Boolean).map((iso) => Number(iso.slice(8, 10)));
+    const months = new Set(cells.filter(Boolean).map((iso) => iso.slice(0, 7)));
+    assert.equal(leading, pad, `${year}-${month} start pad`);
+    assert.equal(numbers.at(-1), days, `${year}-${month} last day`);
+    assert.equal(numbers[0], 1);
+    assert.deepEqual([...months], [`${year}-${String(month).padStart(2, '0')}`]);
+  }
+  // Months must not reuse another month's grid
+  const nov = monthGrid(2026, 11).filter(Boolean);
+  const feb = monthGrid(2025, 2).filter(Boolean);
+  assert.notEqual(nov.length, feb.length);
+  assert.notDeepEqual(nov, feb);
+});
+
+test('year options run from 1950 to today+10 and respect min/max', () => {
+  const years = yearOptions('2026-11-30');
+  assert.equal(years[0], 1950);
+  assert.equal(years.at(-1), 2036);
+  assert.ok(years.includes(2005));
+  assert.ok(years.includes(2030));
+  const clamped = yearOptions('2026-11-30', { min: '2026-10-01', max: '2026-11-30' });
+  assert.deepEqual(clamped, [2026]);
+  assert.equal(monthSelectable(2026, 10, { min: '2026-10-01', max: '2026-11-30' }), true);
+  assert.equal(monthSelectable(2026, 9, { min: '2026-10-01', max: '2026-11-30' }), false);
+  assert.equal(monthSelectable(2026, 12, { min: '2026-10-01', max: '2026-11-30' }), false);
+});
 test('admission, renewal and fee date fields use DateField and never a native type=date input', () => {
   const dateField = readFileSync(new URL('../src/components/DateField.jsx', import.meta.url), 'utf8');
   const dateFieldCss = readFileSync(new URL('../src/components/DateField.css', import.meta.url), 'utf8');
@@ -72,6 +115,11 @@ test('admission, renewal and fee date fields use DateField and never a native ty
   assert.match(dateField, /date-field-cal-days/);
   assert.match(dateField, /is-today/);
   assert.doesNotMatch(dateField, /gridTemplateColumns/);
+  assert.match(dateField, /Choose month and year/);
+  assert.match(dateField, /aria-label="Year"/);
+  assert.match(dateField, /<select/);
+  assert.match(dateFieldCss, /date-field-cal-month/);
+  assert.match(dateFieldCss, /min-height:\s*40px/);
   assert.match(dateFieldCss, /14\.285714%/);
   assert.match(dateFieldCss, /flex-wrap:\s*wrap/);
   assert.doesNotMatch(dateFieldCss, /grid-template-columns/);

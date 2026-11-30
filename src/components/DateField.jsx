@@ -6,13 +6,16 @@ import {
   formatDisplayDate,
   formatTypingDate,
   monthGrid,
+  monthSelectable,
   shiftMonth,
+  yearOptions,
 } from '../utils/dateField';
 import { isIsoDate, todayIST } from '../utils/dateUtils.js';
 import './DateField.css';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function yearMonthFrom(iso, fallback = new Date()) {
   const v = String(iso || '').slice(0, 10);
@@ -46,6 +49,7 @@ export function DateField({
   const [text, setText] = useState(() => formatDisplayDate(value));
   const [hint, setHint] = useState('');
   const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [view, setView] = useState(() => yearMonthFrom(value));
   const [popover, setPopover] = useState({ top: 0, left: 0, width: 280 });
   const wrapRef = useRef(null);
@@ -107,14 +111,33 @@ export function DateField({
     onChange?.(iso);
     setText(formatDisplayDate(iso));
     setHint('');
+    setPicking(false);
     setOpen(false);
   };
 
   const openCalendar = () => {
     if (disabled) return;
     setView(yearMonthFrom(value));
+    setPicking(false);
     setOpen((was) => !was);
   };
+
+  const goYear = (year) => {
+    const y = Number(year);
+    setView((v) => {
+      const month = monthSelectable(y, v.month, { min, max }) ? v.month : (MONTHS.findIndex((_, i) => monthSelectable(y, i + 1, { min, max })) + 1 || v.month);
+      return { year: y, month };
+    });
+  };
+
+  const goMonth = (month) => {
+    if (!monthSelectable(view.year, month, { min, max })) return;
+    setView((v) => ({ ...v, month }));
+    setPicking(false);
+  };
+
+  const years = yearOptions(todayIST(), { min, max });
+
 
   const cells = monthGrid(view.year, view.month);
 
@@ -157,6 +180,7 @@ export function DateField({
             if (e.key === 'Escape') {
               setText(formatDisplayDate(value));
               setHint('');
+              setPicking(false);
               setOpen(false);
             }
           }}
@@ -225,9 +249,15 @@ export function DateField({
               >
                 ‹
               </button>
-              <div className="date-field-cal-title">
+              <button
+                type="button"
+                className="date-field-cal-title"
+                aria-label="Choose month and year"
+                aria-expanded={picking}
+                onClick={() => setPicking((was) => !was)}
+              >
                 {MONTHS[view.month - 1]} {view.year}
-              </div>
+              </button>
               <button
                 type="button"
                 aria-label="Next month"
@@ -237,37 +267,77 @@ export function DateField({
                 ›
               </button>
             </div>
-            <div className="date-field-cal-week">
-              {WEEKDAYS.map((d) => <div key={d} className="date-field-cal-dow">{d}</div>)}
-            </div>
-            <div className="date-field-cal-days">
-              {cells.map((iso, i) => {
-                if (!iso) return <div key={`e-${i}`} className="date-field-cal-empty" />;
-                const day = Number(iso.slice(8, 10));
-                const selected = iso === value;
-                const isToday = iso === todayIST();
-                const out = Boolean((min && iso < min) || (max && iso > max));
-                const classes = [
-                  'date-field-cal-day',
-                  selected ? 'is-selected' : '',
-                  isToday ? 'is-today' : '',
-                  out ? 'is-out' : '',
-                ].filter(Boolean).join(' ');
-                return (
-                  <button
-                    key={iso}
-                    type="button"
-                    className={classes}
-                    disabled={out}
-                    onClick={() => pickIso(iso)}
-                    aria-label={formatDisplayDate(iso) + (isToday ? ', today' : '')}
-                    aria-current={selected ? 'date' : undefined}
+            {picking ? (
+              <div className="date-field-cal-picker">
+                <label className="date-field-cal-year-label">
+                  Year
+                  <select
+                    className="date-field-cal-year"
+                    aria-label="Year"
+                    value={view.year}
+                    onChange={(e) => goYear(e.target.value)}
                   >
-                    {day}
-                  </button>
-                );
-              })}
-            </div>
+                    {years.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="date-field-cal-months" role="listbox" aria-label="Month">
+                  {MONTH_SHORT.map((label, i) => {
+                    const month = i + 1;
+                    const allowed = monthSelectable(view.year, month, { min, max });
+                    const selected = month === view.month;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className={`date-field-cal-month${selected ? ' is-selected' : ''}`}
+                        disabled={!allowed}
+                        onClick={() => goMonth(month)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="date-field-cal-week">
+                  {WEEKDAYS.map((d) => <div key={d} className="date-field-cal-dow">{d}</div>)}
+                </div>
+                <div className="date-field-cal-days">
+                  {cells.map((iso, i) => {
+                    if (!iso) return <div key={`e-${i}`} className="date-field-cal-empty" />;
+                    const day = Number(iso.slice(8, 10));
+                    const selected = iso === value;
+                    const isToday = iso === todayIST();
+                    const out = Boolean((min && iso < min) || (max && iso > max));
+                    const classes = [
+                      'date-field-cal-day',
+                      selected ? 'is-selected' : '',
+                      isToday ? 'is-today' : '',
+                      out ? 'is-out' : '',
+                    ].filter(Boolean).join(' ');
+                    return (
+                      <button
+                        key={iso}
+                        type="button"
+                        className={classes}
+                        disabled={out}
+                        onClick={() => pickIso(iso)}
+                        aria-label={formatDisplayDate(iso) + (isToday ? ', today' : '')}
+                        aria-current={selected ? 'date' : undefined}
+                      >
+                        {day}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>,
           document.body,
         )

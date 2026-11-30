@@ -126,3 +126,33 @@ export function shiftMonth(year, month, delta) {
   const d = new Date(Date.UTC(year, month - 1 + delta, 1));
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
 }
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Years offered in the month/year picker: 1950 through today+10,
+ * clamped to min/max when those bounds exist.
+ */
+export function yearOptions(today, { min, max, earliest = 1950, latestOffset = 10 } = {}) {
+  const todayY = Number(String(today || '').slice(0, 4)) || new Date().getFullYear();
+  let from = earliest;
+  let to = todayY + latestOffset;
+  if (min) from = Math.max(from, Number(String(min).slice(0, 4)));
+  if (max) to = Math.min(to, Number(String(max).slice(0, 4)));
+  if (to < from) to = from;
+  const years = [];
+  for (let y = from; y <= to; y += 1) years.push(y);
+  return years;
+}
+
+/** True if any day of this month falls within optional min/max YYYY-MM-DD bounds. */
+export function monthSelectable(year, month, { min, max } = {}) {
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const start = `${year}-${pad2(month)}-01`;
+  const end = `${year}-${pad2(month)}-${pad2(last)}`;
+  if (min && end < min) return false;
+  if (max && start > max) return false;
+  return true;
+}
