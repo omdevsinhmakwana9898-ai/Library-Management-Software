@@ -38,6 +38,23 @@ export function validatePaidOn(paidOn, today = todayIST()) {
   return '';
 }
 
+/** Latest period start we accept: one calendar year after today, to catch typo years. */
+export function joiningDateMax(today = todayIST()) {
+  const day = asIso(today) || todayIST();
+  return addMonthsAnchored(day, 12);
+}
+
+/**
+ * Period start may be today, in the past, or up to one year ahead.
+ * Returns '' when the date is allowed, otherwise a short message in plain English.
+ */
+export function validateJoiningDate(joiningDate, today = todayIST()) {
+  const v = String(joiningDate || '').slice(0, 10);
+  if (!isIsoDate(v)) return 'Enter the period start date.';
+  if (v > joiningDateMax(today)) return 'Period start cannot be more than 1 year in the future.';
+  return '';
+}
+
 /**
  * Format a Date object to 'YYYY-MM-DD'
  */

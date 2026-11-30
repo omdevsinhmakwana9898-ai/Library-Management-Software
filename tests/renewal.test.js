@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyRenewalToStudent, calculateRenewalStartDate, isMoreThanOneMonthLate,
-  periodEndDate, renewalPeriodForStudent, validatePaidOn,
+  joiningDateMax, periodEndDate, renewalPeriodForStudent, validateJoiningDate, validatePaidOn,
 } from '../src/utils/dateUtils.js';
 import { addMonthsAnchored, effectiveCycleConfig } from '../src/utils/billingCycle.js';
 
@@ -82,6 +82,26 @@ test('a 29 Feb start uses the 28th in a non-leap year and the 29th again in a le
   assert.equal(afterClamp.end, '2030-02-27');
   assert.equal(addMonthsAnchored('2031-02-28', 12, 29), '2032-02-29');
   assert.equal(periodEndDate('2031-02-28', 12, { anchorDay: 29 }), '2032-02-28');
+});
+
+
+test('period start may be in the future, up to one year, and the end date follows that start', () => {
+  const today = '2026-11-30';
+  assert.equal(joiningDateMax(today), '2027-11-30');
+  assert.equal(validateJoiningDate(today, today), '');
+  assert.equal(validateJoiningDate('2026-12-15', today), '');
+  assert.equal(validateJoiningDate('2027-11-30', today), '');
+  assert.equal(validateJoiningDate('2025-06-01', today), '');
+  assert.match(validateJoiningDate('2027-12-01', today), /1 year/);
+  assert.match(validateJoiningDate('', today), /period start date/);
+  // One-month anniversary from a December 2026 start ends 31 Dec 2026
+  assert.equal(periodEndDate('2026-12-01', 1), '2026-12-31');
+  const fresh = renewalPeriodForStudent(
+    { expiryDate: '2026-10-01', billingAnchorDay: 1 },
+    { paidOn: today, durationMonths: 1, choice: 'fresh', freshStart: '2026-12-15' },
+  );
+  assert.equal(fresh.start, '2026-12-15');
+  assert.equal(fresh.end, '2027-01-14');
 });
 
 test('payment date cannot be in the future or more than 60 days ago', () => {

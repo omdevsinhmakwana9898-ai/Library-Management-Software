@@ -22,7 +22,7 @@ import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
 import { PaymentProofFields, PaymentProofViewer } from './PaymentProofFields';
 import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../utils/paymentProof';
-import { getSubscriptionStatus, validatePaidOn, renewalPeriodForStudent, isMoreThanOneMonthLate } from '../utils/dateUtils';
+import { getSubscriptionStatus, joiningDateMax, validateJoiningDate, validatePaidOn, renewalPeriodForStudent, isMoreThanOneMonthLate } from '../utils/dateUtils';
 import { getDocumentBlob, deleteDocumentBlob, saveDocumentBlobNow } from '../utils/idbStorage';
 import { uploadAttachmentFile, makeAttachmentKey, isPdfAttachment } from '../utils/attachmentUpload';
 import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments } from '../utils/studentDocuments';
@@ -680,6 +680,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       toast.error(paidOnError);
       return;
     }
+    if (renewChoice === 'fresh') {
+      const joiningError = validateJoiningDate(renewFreshStart, todayStr);
+      if (joiningError) {
+        toast.error(joiningError);
+        return;
+      }
+    }
     const plan = plans.find(p => p.id === renewPlanId) || plans[0];
     const period = renewalPeriodForStudent(selectedStudent, {
       paidOn: renewPaidOn,
@@ -839,6 +846,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     if (paidOnError) {
       toast.error(paidOnError);
       return;
+    }
+    if (renewChoice === 'fresh') {
+      const joiningError = validateJoiningDate(renewFreshStart, todayStr);
+      if (joiningError) {
+        toast.error(joiningError);
+        return;
+      }
     }
 
     let successCount = 0;
@@ -1904,6 +1918,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                           className="form-input"
                           aria-label="Start fresh from chosen date"
                           value={renewFreshStart}
+                          max={joiningDateMax(todayStr)}
                           onChange={setRenewFreshStart}
                         />
                       )}
@@ -2099,6 +2114,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                           className="form-input"
                           aria-label="Start fresh from chosen date"
                           value={renewFreshStart}
+                          max={joiningDateMax(todayStr)}
                           onChange={setRenewFreshStart}
                         />
                             )}

@@ -9,7 +9,7 @@ import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComp
 import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
 import { DateField } from '../DateField';
-import { periodEndDate, validatePaidOn } from '../../utils/dateUtils';
+import { joiningDateMax, periodEndDate, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
 import { effectiveCycleConfig, firstAdmissionCharge, addDays } from '../../utils/billingCycle';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
 import { api } from '../../utils/api';
@@ -449,8 +449,8 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     if (isFixed && !seatNo) errs.seatNo = "Physical seat allocation is required for Fixed desks.";
     const paidOnError = validatePaidOn(paidOn, todayStr);
     if (paidOnError) errs.paidOn = paidOnError;
-    if (!joiningDate) errs.joiningDate = "Enter the period start date.";
-    else if (joiningDate > todayStr) errs.joiningDate = "Period start cannot be in the future.";
+    const joiningError = validateJoiningDate(joiningDate, todayStr);
+    if (joiningError) errs.joiningDate = joiningError;
     if (!paymentMethod) errs.paymentMethod = "Please select a payment method.";
     if (paymentMethod === 'Split') {
       const splitCheck = validateSplitPayment(splitBreakdown, netPayable);
@@ -1050,7 +1050,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       className="form-input"
                       aria-label="Period start / joining date"
                       value={joiningDate}
-                      max={todayStr}
+                      max={joiningDateMax(todayStr)}
                       onChange={(next) => {
                         setJoiningDate(next);
                         if (proRateApplied) setBaseAmount(Number(suggestedBase));

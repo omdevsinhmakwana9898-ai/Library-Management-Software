@@ -5,8 +5,10 @@ import { addDays } from '../src/utils/billingCycle.js';
 import { validatePaidOn } from '../src/utils/dateUtils.js';
 import {
   commitTypedDate,
+  dateInRange,
   formatDisplayDate,
   formatTypingDate,
+  isoDay,
   monthGrid,
   monthSelectable,
   parseDisplayDate,
@@ -64,6 +66,51 @@ test('a typed 25/11/2026 payment date is stored as YYYY-MM-DD and does not block
 });
 
 
+
+test('range is checked only on a complete dd/mm/yyyy and today is allowed', () => {
+  const today = '2026-11-30';
+  const joining = { lastValid: today, max: today }; // New Admission period start has max only
+  for (const partial of ['3', '30', '30/1', '30/11', '30/11/2', '30/11/20', '30/11/202', formatTypingDate('3011202')]) {
+    const r = commitTypedDate(partial, joining);
+    assert.equal(r.ok, false, partial);
+    assert.equal(r.iso, today, partial);
+    assert.doesNotMatch(r.hint, /allowed range/, partial);
+  }
+
+  const typedToday = commitTypedDate('30/11/2026', joining);
+  assert.equal(typedToday.ok, true);
+  assert.equal(typedToday.iso, today);
+  assert.equal(typedToday.display, '30/11/2026');
+  assert.equal(typedToday.hint, '');
+
+  // A later typo keeps today, so Process Admission is not blocked
+  const future = commitTypedDate('01/12/2026', joining);
+  assert.equal(future.ok, false);
+  assert.equal(future.iso, today);
+  assert.match(future.hint, /allowed range/);
+  assert.equal(future.iso > today, false);
+});
+
+test('min and max are compared as local YYYY-MM-DD strings, not UTC Date objects', () => {
+  const today = '2026-11-30';
+  const withTime = commitTypedDate('30/11/2026', { lastValid: today, max: '2026-11-30T23:59:59.999Z' });
+  assert.equal(withTime.ok, true);
+  assert.equal(withTime.hint, '');
+  assert.equal(isoDay('2026-11-30T18:30:00+05:30'), '2026-11-30');
+  assert.equal(dateInRange(today, { max: '2026-11-30' }), true);
+  assert.equal(dateInRange(today, { max: '2026-11-30T00:00:00.000Z' }), true);
+
+  const utcMidnight = new Date('2026-11-30T00:00:00.000Z');
+  const localMidnight = new Date(2026, 10, 30);
+  // In IST, local midnight is 5.5 hours earlier than UTC midnight of the same date
+  assert.equal(localMidnight.getTime() < utcMidnight.getTime(), true);
+  assert.equal(isoDay(utcMidnight), today);
+  assert.equal(isoDay(localMidnight), today);
+  assert.equal(dateInRange(today, { max: utcMidnight }), true);
+  assert.equal(dateInRange(today, { max: localMidnight }), true);
+  assert.equal(dateInRange('2026-12-01', { max: today }), false);
+});
+
 test('each month has the correct number of days and starting weekday', () => {
   const cases = [
     // [year, month, days, Monday-first pad, first weekday]
@@ -117,6 +164,8 @@ test('admission, renewal and fee date fields use DateField and never a native ty
   assert.doesNotMatch(dateField, /gridTemplateColumns/);
   assert.match(dateField, /Choose month and year/);
   assert.match(dateField, /aria-label="Year"/);
+  assert.match(dateField, /dateInRange/);
+  assert.match(dateField, /e\.currentTarget\.value/);
   assert.match(dateField, /<select/);
   assert.match(dateFieldCss, /date-field-cal-month/);
   assert.match(dateFieldCss, /min-height:\s*40px/);
@@ -129,10 +178,22 @@ test('admission, renewal and fee date fields use DateField and never a native ty
   assert.doesNotMatch(admission, /type=["']date["']/);
   assert.match(admission, /<DateField[\s\S]*value=\{joiningDate\}/);
   assert.match(admission, /<DateField[\s\S]*value=\{paidOn\}/);
+  const joinField = admission.match(/<DateField[\s\S]*?value=\{joiningDate\}[\s\S]*?\/>/);
+  assert.ok(joinField, 'joining DateField should be a self-closing tag');
+  assert.match(joinField[0], /max=\{joiningDateMax\(todayStr\)\}/);
+  assert.doesNotMatch(joinField[0], /max=\{todayStr\}/);
+  assert.doesNotMatch(joinField[0], /\bmin=/);
+  assert.doesNotMatch(admission, /Period start cannot be in the future/);
+  const payField = admission.match(/<DateField[\s\S]*?value=\{paidOn\}[\s\S]*?\/>/);
+  assert.ok(payField, 'payment DateField should be a self-closing tag');
+  assert.match(payField[0], /max=\{todayStr\}/);
+  assert.match(payField[0], /min=\{addDays\(todayStr, -60\)\}/);
 
   const students = readFileSync(new URL('../src/components/StudentManager.jsx', import.meta.url), 'utf8');
   assert.match(students, /import \{ DateField \}/);
   assert.doesNotMatch(students, /type=["']date["']/);
+  assert.match(students, /aria-label="Start fresh from chosen date"[\s\S]*?max=\{joiningDateMax\(todayStr\)\}/);
+  assert.match(students, /aria-label="Payment date"[\s\S]*?max=\{todayStr\}/);
 
   const planFields = readFileSync(new URL('../src/components/PlanDurationFields.jsx', import.meta.url), 'utf8');
   assert.match(planFields, /DateField/);
