@@ -180,8 +180,10 @@ test('admission, renewal and fee date fields use DateField and never a native ty
   assert.match(admission, /<DateField[\s\S]*value=\{paidOn\}/);
   const joinField = admission.match(/<DateField[\s\S]*?value=\{joiningDate\}[\s\S]*?\/>/);
   assert.ok(joinField, 'joining DateField should be a self-closing tag');
-  assert.match(joinField[0], /max=\{todayStr\}/);
+  assert.match(joinField[0], /max=\{joiningDateMax\(todayStr\)\}/);
+  assert.doesNotMatch(joinField[0], /max=\{todayStr\}/);
   assert.doesNotMatch(joinField[0], /\bmin=/);
+  assert.doesNotMatch(admission, /Period start cannot be in the future/);
   const payField = admission.match(/<DateField[\s\S]*?value=\{paidOn\}[\s\S]*?\/>/);
   assert.ok(payField, 'payment DateField should be a self-closing tag');
   assert.match(payField[0], /max=\{todayStr\}/);
@@ -190,6 +192,8 @@ test('admission, renewal and fee date fields use DateField and never a native ty
   const students = readFileSync(new URL('../src/components/StudentManager.jsx', import.meta.url), 'utf8');
   assert.match(students, /import \{ DateField \}/);
   assert.doesNotMatch(students, /type=["']date["']/);
+  assert.match(students, /aria-label="Start fresh from chosen date"[\s\S]*?max=\{joiningDateMax\(todayStr\)\}/);
+  assert.match(students, /aria-label="Payment date"[\s\S]*?max=\{todayStr\}/);
 
   const planFields = readFileSync(new URL('../src/components/PlanDurationFields.jsx', import.meta.url), 'utf8');
   assert.match(planFields, /DateField/);

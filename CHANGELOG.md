@@ -2,6 +2,8 @@
 
 ## 2026-11-30 (IST)
 
+- **Period start can be a future date, up to one year ahead** (branch `fix/date-field-range-on-complete`). New Admission no longer blocks a joining date after today, and the calendar is not capped at today, so a December 2026 start can be typed or tapped. Renew “start fresh from chosen date” has the same one-year cap. The period end is still calculated from that start. Payment date is unchanged (today or up to 60 days ago, not the future). The API was already not rejecting a future start date, so no server change was needed. Nothing was merged or deployed.
+
 - **Period start no longer warns that today is outside the allowed range** (branch `fix/date-field-range-on-complete`). In New Admission, typing the joining date on a phone could show "That date is outside the allowed range. The last valid date was kept." even when the field showed today's date (30/11/2026) and payment date below was fine. Range is now checked only after a complete dd/mm/yyyy, dates are compared as local YYYY-MM-DD strings (not UTC Date objects), and the warning clears once the value is valid. The last valid date was already kept, so Process Admission was not blocked by this warning. Nothing was merged or deployed.
 
 - **Month and year in the date calendar can be tapped and selected** (branch `fix/date-field-month-year-picker`). The month-and-year title is now a button. It opens a year list (1950 to today+10, or the field's min/max) and a 12-month grid, with 40px touch targets. Previous/next month arrows stay. Each month still shows its own days and starting weekday (for example 29 days in February 2024, 28 in February 2025).
