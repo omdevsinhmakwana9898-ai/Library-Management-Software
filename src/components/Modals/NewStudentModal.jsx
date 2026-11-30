@@ -11,7 +11,7 @@ import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
 import { DateField } from '../DateField';
 import { joiningDateMax, periodEndDate, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
-import { effectiveCycleConfig, firstAdmissionCharge, addDays } from '../../utils/billingCycle';
+import { effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, addDays } from '../../utils/billingCycle';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
 import { api } from '../../utils/api';
 import { uploadAttachmentFile, makeAttachmentKey } from '../../utils/attachmentUpload';
@@ -172,7 +172,8 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   // Issue #9: remember the system amount so a manual change can be flagged (server checks permission + audits).
   const [suggestedBase, setSuggestedBase] = useState(0);
   const [proRateApplied, setProRateApplied] = useState(null);
-  const setBaseAmount = (v) => { setBaseAmountRaw(v); setSuggestedBase(v); setProRateApplied(null); };
+  const [admitAlignExtra, setAdmitAlignExtra] = useState(0);
+  const setBaseAmount = (v) => { setBaseAmountRaw(v); setSuggestedBase(v); setProRateApplied(null); setAdmitAlignExtra(0); };
   const [discountType, setDiscountType] = useState('None'); // 'None' | 'Percentage' | 'Fixed'
   const [discountValue, setDiscountValue] = useState(0);
   const [fine, setFine] = useState(0);
@@ -531,9 +532,10 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     let proRatedPayload = null;
     if (proRateApplied) {
       const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
-      const pr = firstAdmissionCharge(unit, todayFormatted, admissionCycle);
-      calculatedExpiry = pr.to;
-      proRatedPayload = { ...pr, fullFee: Number(suggestedBase) };
+      const quote = alignedAdmissionQuote(unit, todayFormatted, admissionCycle, admitAlignExtra)
+        || firstAdmissionCharge(unit, todayFormatted, admissionCycle);
+      calculatedExpiry = quote.end || quote.to;
+      proRatedPayload = { ...quote, fullFee: Number(suggestedBase), amount: quote.amount };
     }
 
     const docRecords = docGroups.map((group) => {
@@ -1000,17 +1002,50 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                   {(() => {
                     const selected = plans.find(p => p.id === planId);
                     const cfg = effectiveCycleConfig(settings, selected);
-                    if (cfg.mode === 'ANNIVERSARY' || !selected || Number(durationMonths) !== 1) return null;
+                    if (cfg.mode === 'ANNIVERSARY' || !selected) return null;
                     const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
-                    const pr = firstAdmissionCharge(unit, joiningDate || todayStr, cfg);
-                    if (!pr.prorated) return null;
+                    const quote = alignedAdmissionQuote(unit, joiningDate || todayStr, cfg, proRateApplied ? admitAlignExtra : 0);
+                    if (!quote) return null;
+                    const applyQuote = (extra) => {
+                      const next = alignedAdmissionQuote(unit, joiningDate || todayStr, cfg, extra);
+                      if (!next) return;
+                      setAdmitAlignExtra(extra);
+                      setBaseAmountRaw(next.amount);
+                      setProRateApplied({ ...next, fullFee: Number(suggestedBase) });
+                    };
                     return (
-                      <div data-testid="prorate-box" style={{ fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span>{selected.billingCycle?.mode ? 'This plan' : 'Library cycle'}: first payment ₹{pr.amount.toLocaleString()} for {pr.days} of {pr.totalDays} days (to {pr.to}). Then full fee.</span>
-                        {proRateApplied ? (
-                          <button type="button" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => setBaseAmount(Number(suggestedBase))}>Use full fee</button>
-                        ) : (
-                          <button type="button" className="btn btn-primary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => { setBaseAmountRaw(pr.amount); setProRateApplied({ ...pr, fullFee: Number(suggestedBase) }); }}>Use pro-rated</button>
+                      <div data-testid="prorate-box" style={{ fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px' }}>
+                        <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                          <input type="checkbox" data-testid="admit-align" checked={!!proRateApplied} onChange={e => {
+                            if (e.target.checked) applyQuote(0);
+                            else setBaseAmount(Number(suggestedBase));
+                          }} />
+                          <span>
+                            {proRateApplied
+                              ? (admitAlignExtra > 0
+                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the pro-rated ${quote.days} of ${quote.totalDays} days (₹${(quote.amount - quote.extraMonths * quote.monthly).toLocaleString()} to ${quote.to}), plus ${quote.extraMonths} month${quote.extraMonths === 1 ? '' : 's'} (₹${(quote.extraMonths * quote.monthly).toLocaleString()}). Service period: ${quote.start} to ${quote.end}. Leave unticked to keep a full period from the joining date.`
+                                : `Align to library cycle: charge only the pro-rated ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. Add months below if you also want a full period after that. Leave unticked to keep a full period from the joining date.`)
+                              : `Align to library cycle: by default charge only the pro-rated ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. You can add months after ticking this. Leave unticked to keep a full period from the joining date.`}
+                          </span>
+                        </label>
+                        {proRateApplied && (
+                          <div className="form-group" style={{ margin: '10px 0 0 26px' }}>
+                            <label className="form-label" htmlFor="admit-align-extra">Add months</label>
+                            <NumericInput
+                              id="admit-align-extra"
+                              className="form-input"
+                              data-testid="admit-align-extra"
+                              value={admitAlignExtra}
+                              min={0}
+                              onChange={(e) => {
+                                const extra = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                applyQuote(extra);
+                              }}
+                            />
+                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                              0 keeps only the days until the cycle end. 1 adds one full month after that.
+                            </div>
+                          </div>
                         )}
                       </div>
                     );
@@ -1066,7 +1101,18 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       max={joiningDateMax(todayStr)}
                       onChange={(next) => {
                         setJoiningDate(next);
-                        if (proRateApplied) setBaseAmount(Number(suggestedBase));
+                        if (proRateApplied) {
+                          const selected = plans.find(p => p.id === planId);
+                          const cfg = effectiveCycleConfig(settings, selected);
+                          const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
+                          const nextQuote = alignedAdmissionQuote(unit, next, cfg, admitAlignExtra);
+                          if (nextQuote) {
+                            setBaseAmountRaw(nextQuote.amount);
+                            setProRateApplied({ ...nextQuote, fullFee: Number(suggestedBase) });
+                          } else {
+                            setBaseAmount(Number(suggestedBase));
+                          }
+                        }
                       }}
                     />
                     {errors.joiningDate && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.joiningDate}</span>}

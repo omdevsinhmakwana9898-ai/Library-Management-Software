@@ -150,6 +150,31 @@ export function anchorDayFromStudent(student) {
   return day >= 1 && day <= 31 ? day : undefined;
 }
 
+/** Days in a calendar month (1–12), using UTC so the result does not depend on the machine timezone. */
+function daysInMonthUtc(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Anchor for a monthly renewal. Use the new start's day, except when the previous
+ * anchor is still valid: the start is that day, or the last day of a shorter month
+ * (31 Jan → 28/29 Feb, then the 31st again). A short day-plan ending on the 30th
+ * must not keep 30 when the new start is 1 Dec (that would run to 29 Jan).
+ */
+export function renewalAnchorDay(start, previousAnchor) {
+  const iso = asIso(start);
+  if (!isIsoDate(iso)) return undefined;
+  const startDay = Number(iso.slice(8, 10));
+  const anchor = Number(previousAnchor);
+  if (!(anchor >= 1 && anchor <= 31)) return startDay;
+  const year = Number(iso.slice(0, 4));
+  const month = Number(iso.slice(5, 7));
+  const dim = daysInMonthUtc(year, month);
+  if (startDay === anchor) return anchor;
+  if (anchor > dim && startDay === dim) return anchor;
+  return startDay;
+}
+
 /**
  * One renewal period. Start is the day after the previous end (early or late).
  * If the payment is more than a month late and choice is 'fresh', start is the
@@ -158,6 +183,7 @@ export function anchorDayFromStudent(student) {
  */
 export function planRenewalPeriod({
   previousEnd, paidOn, durationMonths = 1, choice = 'continue', freshStart, anchorDay, cycle, alignTo,
+  alignExtraMonths = 0,
 } = {}) {
   const paid = asIso(paidOn) || todayIST();
   const longGap = isMoreThanOneMonthLate(previousEnd, paid);
@@ -168,18 +194,20 @@ export function planRenewalPeriod({
   const chosen = useFresh ? 'fresh' : 'continue';
   if (alignTo && isIsoDate(asIso(alignTo))) {
     const c = resolvedCycle(cycle);
-    let next = addDays(asIso(alignTo), 1);
-    const n = Math.max(1, parseInt(durationMonths, 10) || 1);
-    let end = next;
-    for (let i = 0; i < n; i++) {
+    let end = asIso(alignTo);
+    let next = addDays(end, 1);
+    const extra = Math.max(0, parseInt(alignExtraMonths, 10) || 0);
+    for (let i = 0; i < extra; i++) {
       const cy = cycleFor(next, c);
       end = cy.end;
       next = addDays(cy.end, 1);
     }
-    return { start, end, longGap, choice: chosen };
+    const billingAnchorDay = renewalAnchorDay(start, useFresh ? undefined : anchorDay);
+    return { start, end, longGap, choice: chosen, billingAnchorDay };
   }
-  const end = periodEndDate(start, durationMonths, { anchorDay: useFresh ? undefined : anchorDay, cycle });
-  return { start, end, longGap, choice: chosen };
+  const resolvedAnchor = useFresh ? undefined : renewalAnchorDay(start, anchorDay);
+  const end = periodEndDate(start, durationMonths, { anchorDay: resolvedAnchor, cycle });
+  return { start, end, longGap, choice: chosen, billingAnchorDay: resolvedAnchor || Number(String(start).slice(8, 10)) };
 }
 
 /** Same dates for the single-student renew screen and bulk renew. */
@@ -189,9 +217,8 @@ export function renewalPeriodForStudent(student, opts = {}) {
     anchorDay: anchorDayFromStudent(student),
     ...opts,
   });
-  const billingAnchorDay = period.choice === 'fresh'
-    ? Number(String(period.start).slice(8, 10))
-    : (anchorDayFromStudent(student) || Number(String(period.start).slice(8, 10)));
+  const billingAnchorDay = period.billingAnchorDay
+    || Number(String(period.start).slice(8, 10));
   return { ...period, billingAnchorDay };
 }
 

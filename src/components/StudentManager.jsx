@@ -36,7 +36,7 @@ import { paymentRowCanOpenReceipt } from '../utils/receipt';
 import { api } from '../utils/api';
 import { useWhatsappStatus, isDisconnected } from '../utils/whatsappStatus';
 import { clientCanEditAmount } from '../utils/amountPermission';
-import { cycleConfig, effectiveCycleConfig, cycleFor, addDays, bridgeCharge, upgradeCharge } from '../utils/billingCycle';
+import { cycleConfig, effectiveCycleConfig, cycleFor, addDays, bridgeCharge, alignedRenewalQuote, upgradeCharge } from '../utils/billingCycle';
 import { isAdmissionVoid } from '../utils/admissionVoid.js';
 import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
 import { WaitingList } from './enquiry/WaitingList';
@@ -365,7 +365,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   // Issue #9: system-computed price, so a manual change is flagged for the server permission check + audit.
   const [renewSuggested, setRenewSuggested] = useState(0);
   const [renewAlign, setRenewAlign] = useState(null);
-  const setRenewAmount = (v) => { setRenewAmountRaw(v); setRenewSuggested(v); setRenewAlign(null); };
+  const [renewAlignExtra, setRenewAlignExtra] = useState(0);
+  const setRenewAmount = (v) => { setRenewAmountRaw(v); setRenewSuggested(v); setRenewAlign(null); setRenewAlignExtra(0); };
   const [relocCollect, setRelocCollect] = useState(true);
   const [relocMethod, setRelocMethod] = useState('Cash');
   const [relocReferenceNo, setRelocReferenceNo] = useState('');
@@ -639,6 +640,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     setRenewChoice('continue');
     setRenewFreshStart(todayStr);
     setRenewProofs([]);
+    setRenewAlign(null);
+    setRenewAlignExtra(0);
     setIsRenewModalOpen(true);
   };
 
@@ -698,6 +701,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       freshStart: renewFreshStart,
       cycle: cycleForPlan(plan, { aligned: !!renewAlign }),
       alignTo: renewAlign?.to,
+      alignExtraMonths: renewAlign ? renewAlignExtra : 0,
     });
     const startStr = period.start;
     const expiryStr = period.end;
@@ -2061,6 +2065,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       freshStart: renewFreshStart,
                       cycle: cycleForPlan(plans.find(p => p.id === renewPlanId), { aligned: !!renewAlign }),
                       alignTo: renewAlign?.to,
+                      alignExtraMonths: renewAlign ? renewAlignExtra : 0,
                     });
                     const longGap = isMoreThanOneMonthLate(selectedStudent.expiryDate, renewPaidOn);
                     return (
@@ -2179,19 +2184,60 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   {(() => {
                     if (cycleCfg.mode === 'ANNIVERSARY' || !selectedStudent?.expiryDate) return null;
                     const monthly = (renewAlign ? renewAlign.baseSuggested : Number(renewSuggested)) / Math.max(1, Number(renewDuration) || 1);
-                    const b = bridgeCharge(monthly, selectedStudent.expiryDate, cycleCfg);
-                    if (!b || b.aligned) return null;
+                    const quote = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, renewAlign ? renewAlignExtra : 0);
+                    if (!quote || quote.aligned) return null;
+                    const applyQuote = (extra) => {
+                      const next = alignedRenewalQuote(monthly, selectedStudent.expiryDate, cycleCfg, extra);
+                      if (!next) return;
+                      setRenewAlignExtra(extra);
+                      setRenewAmountRaw(next.amount);
+                      setRenewSuggested(next.amount);
+                      setRenewAlign({ ...next, baseSuggested: monthly });
+                    };
                     return (
-                      <label data-testid="align-box" style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginTop: '16px', fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px' }}>
-                        <input type="checkbox" checked={!!renewAlign} onChange={e => {
-                          if (e.target.checked) { const base = Number(renewSuggested); const sum = Number(renewAmount) + b.amount; setRenewAmountRaw(sum); setRenewSuggested(base + b.amount); setRenewAlign({ ...b, baseSuggested: base }); }
-                          else { const base = renewAlign.baseSuggested; setRenewAmountRaw(Number(renewAmount) - renewAlign.amount); setRenewSuggested(base); setRenewAlign(null); }
-                        }} />
-                        <span>Align to library cycle: add bridge ₹{b.amount.toLocaleString()} for {b.days} of {b.totalDays} days ({b.from} to {b.to}), then renew from the cycle start. Leave unticked to keep this student's own dates.</span>
-                      </label>
+                      <div data-testid="align-box" style={{ marginTop: '16px', fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px' }}>
+                        <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                          <input type="checkbox" checked={!!renewAlign} onChange={e => {
+                            if (e.target.checked) applyQuote(0);
+                            else {
+                              const base = renewAlign.baseSuggested;
+                              setRenewAmountRaw(base);
+                              setRenewSuggested(base);
+                              setRenewAlign(null);
+                              setRenewAlignExtra(0);
+                            }
+                          }} />
+                          <span>
+                            {renewAlign
+                              ? (renewAlignExtra > 0
+                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap of ${quote.days} of ${quote.totalDays} days (₹${quote.amount - quote.extraMonths * quote.monthly}) for ${quote.from} to ${quote.to}, plus ${quote.extraMonths} month${quote.extraMonths === 1 ? '' : 's'} (₹${(quote.extraMonths * quote.monthly).toLocaleString()}). Service period: ${quote.start} to ${quote.end}. Leave unticked to keep this student's own dates.`
+                                : `Align to library cycle: charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. Add months below if you also want a full period after that. Leave unticked to keep this student's own dates.`)
+                              : `Align to library cycle: by default charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to}). The service period ends at the cycle end. You can add months after ticking this. Leave unticked to keep this student's own dates.`}
+                          </span>
+                        </label>
+                        {renewAlign && (
+                          <div className="form-group" style={{ margin: '10px 0 0 26px' }}>
+                            <label className="form-label" htmlFor="renew-align-extra">Add months</label>
+                            <NumericInput
+                              id="renew-align-extra"
+                              className="form-input"
+                              data-testid="align-extra-months"
+                              value={renewAlignExtra}
+                              min={0}
+                              onChange={(e) => {
+                                const extra = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                applyQuote(extra);
+                              }}
+                            />
+                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                              0 keeps only the gap to the cycle end. 1 adds one full month after that.
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     );
                   })()}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px', marginTop: '16px' }}>
+                  <div className="renew-price-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: '16px', marginTop: '16px' }}>
                     <div className="form-group"><label className="form-label">Price (₹)</label><NumericInput className="form-input" value={renewAmount} readOnly={!canEditAmount} title={canEditAmount ? undefined : 'You do not have permission to change amounts'} onChange={(e) => canEditAmount && setRenewAmountRaw(Number(e.target.value))} /></div>
                     <div className="form-group"><label className="form-label">Discount (₹)</label><NumericInput className="form-input" value={renewDiscount} onChange={(e) => setRenewDiscount(Number(e.target.value))} /></div>
                     <div className="form-group"><label className="form-label">Fine (₹)</label><NumericInput className="form-input" value={renewFine} onChange={(e) => setRenewFine(Number(e.target.value))} /></div>
