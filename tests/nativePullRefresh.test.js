@@ -8,6 +8,17 @@ import { pathToFileURL } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
+import {
+  RELOAD_PARAM,
+  TOKEN_STORAGE_KEY,
+  PULL_THRESHOLD_PX,
+  buildFreshUrl,
+  stripFreshSearch,
+  stripReloadParam,
+  reloadFresh,
+  isOverlayBlocking,
+  canStartPull,
+} from '../src/utils/pullToRefresh.js';
 
 const require = createRequire(import.meta.url);
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -70,16 +81,82 @@ const initialStatus = () => {
   return status;
 };
 
-test('mobile document allows the browser native pull-to-refresh', () => {
+test('mobile document keeps overscroll none and the app installs custom pull-to-refresh', () => {
   const css = read('../src/responsive.css');
   const mobileAt = css.indexOf('@media (max-width: 767px)');
   assert.ok(mobileAt > 0);
   const mobile = css.slice(mobileAt);
-  assert.match(mobile, /html, body \{ height: auto; overscroll-behavior-y: auto; \}/);
-  assert.doesNotMatch(css, /overscroll-behavior-y:\s*none/);
+  assert.match(mobile, /html, body \{ height: auto; overscroll-behavior-y: none; \}/);
+  assert.doesNotMatch(mobile, /overscroll-behavior-y:\s*auto/);
   assert.match(mobile, /overflow-x:\s*clip/);
   assert.match(mobile, /header\.glass-panel:has\(\.header-nav\.drawer-open\)[\s\S]*?overscroll-behavior:\s*contain/);
-  assert.doesNotMatch(css, /addEventListener\(\s*['"]touchmove['"]/);
+
+  const main = read('../src/main.jsx');
+  assert.match(main, /import '\.\/pullToRefresh\.css'/);
+  assert.match(main, /import \{ installPullToRefresh \} from '\.\/utils\/pullToRefresh'/);
+  assert.match(main, /installPullToRefresh\(\)/);
+
+  const ptr = read('../src/utils/pullToRefresh.js');
+  assert.match(ptr, /localStorage \(library_api_token \/ TOKEN_KEY\) is never read or written/);
+  assert.match(ptr, /RELOAD_PARAM = '_fresh'/);
+  assert.match(ptr, /location\.replace/);
+  assert.match(ptr, /\.date-field\.is-open, \.date-field-cal/);
+  assert.match(ptr, /role="dialog"/);
+  assert.match(ptr, /touchstart/);
+  assert.match(ptr, /touchmove/);
+  assert.doesNotMatch(ptr, /localStorage\.(clear|removeItem)/);
+  assert.doesNotMatch(ptr, /setToken\(/);
+
+  const ptrCss = read('../src/pullToRefresh.css');
+  assert.match(ptrCss, /\.ptr-indicator/);
+  assert.match(ptrCss, /pointer-events:\s*none/);
+});
+
+test('a cache-busting reload keeps the path, hash and other query params, then strips only the fresh mark', () => {
+  const href = 'https://app.mylibraryos.in/students?tab=open#/dashboard';
+  const fresh = buildFreshUrl(href, 1234567890);
+  assert.equal(fresh, '/students?tab=open&_fresh=1234567890#/dashboard');
+  assert.equal(stripFreshSearch(fresh), '/students?tab=open#/dashboard');
+  assert.equal(stripFreshSearch('/students?tab=open#/dashboard'), '/students?tab=open#/dashboard');
+  assert.equal(RELOAD_PARAM, '_fresh');
+});
+
+test('reloadFresh uses location.replace and never touches the login token in localStorage', () => {
+  const token = 'keep-me-signed-in';
+  globalThis.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  let replaced = '';
+  const win = {
+    location: {
+      href: 'https://app.mylibraryos.in/#/students',
+      pathname: '/',
+      search: '',
+      hash: '#/students',
+      replace: (url) => { replaced = url; },
+    },
+    history: { state: null, replaceState() {} },
+  };
+  const next = reloadFresh(win, 99);
+  assert.equal(next, '/?_fresh=99#/students');
+  assert.equal(replaced, next);
+  assert.equal(globalThis.localStorage.getItem(TOKEN_STORAGE_KEY), token);
+  assert.equal(globalThis.localStorage.getItem('library_api_token'), token);
+
+  const stripped = [];
+  const after = {
+    location: {
+      href: 'https://app.mylibraryos.in/?_fresh=99#/students',
+      pathname: '/',
+      search: '?_fresh=99',
+      hash: '#/students',
+    },
+    history: {
+      state: { tab: 'students' },
+      replaceState(state, _title, url) { stripped.push({ state, url }); },
+    },
+  };
+  assert.equal(stripReloadParam(after), true);
+  assert.deepEqual(stripped, [{ state: { tab: 'students' }, url: '/#/students' }]);
+  assert.equal(globalThis.localStorage.getItem(TOKEN_STORAGE_KEY), token);
 });
 
 test('a normal login token is still in localStorage for a reloaded page', () => {
@@ -108,4 +185,111 @@ test('tab-isolated invite tokens stay in this tab and do not replace the shared 
   assert.equal(globalThis.sessionStorage.getItem('library_api_token_tab_isolated'), '1');
   assert.equal(globalThis.localStorage.getItem('library_api_token'), 'owner-token');
   assert.equal(initialStatus(), 'loading');
+});
+
+function fakeEl(props = {}) {
+  const el = {
+    nodeType: 1,
+    hidden: false,
+    className: '',
+    parentElement: null,
+    scrollTop: 0,
+    scrollHeight: 40,
+    clientHeight: 40,
+    getClientRects: () => (props.visible === false ? [] : [{ width: 10, height: 10 }]),
+    ...props,
+  };
+  return el;
+}
+
+test('pull is blocked when a modal or the date calendar is open, and when an inner scroller is not at the top', () => {
+  const calendar = fakeEl({ className: 'date-field-cal' });
+  const openField = fakeEl({ className: 'date-field is-open' });
+  const modal = fakeEl({ className: 'modal-overlay' });
+  const hiddenModal = fakeEl({ className: 'modal-overlay', visible: false, hidden: true });
+  const inner = fakeEl({
+    scrollTop: 40,
+    scrollHeight: 400,
+    clientHeight: 200,
+    styleOverflowY: 'auto',
+  });
+  const atTopInner = fakeEl({
+    scrollTop: 0,
+    scrollHeight: 400,
+    clientHeight: 200,
+    styleOverflowY: 'auto',
+  });
+  const page = fakeEl({ nodeType: 1 });
+  const body = fakeEl({});
+  const root = { documentElement: page, body, scrollingElement: page };
+  page.ownerDocument = root;
+  body.ownerDocument = root;
+  calendar.ownerDocument = root;
+  openField.ownerDocument = root;
+  modal.ownerDocument = root;
+  hiddenModal.ownerDocument = root;
+  inner.ownerDocument = root;
+  atTopInner.ownerDocument = root;
+  inner.parentElement = body;
+  atTopInner.parentElement = body;
+
+  const prevStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = (el) => ({
+    display: el.hidden ? 'none' : 'block',
+    visibility: 'visible',
+    overflowY: el.styleOverflowY || 'visible',
+  });
+
+  try {
+    const docWithCal = {
+      ...root,
+      querySelector: (sel) => (sel.includes('date-field-cal') ? calendar : null),
+      querySelectorAll: () => [],
+    };
+    assert.equal(isOverlayBlocking(docWithCal), true);
+    assert.equal(canStartPull(body, { doc: docWithCal, win: { scrollY: 0 } }), false);
+
+    const docWithField = {
+      ...root,
+      querySelector: (sel) => (sel.includes('date-field.is-open') ? openField : null),
+      querySelectorAll: () => [],
+    };
+    assert.equal(isOverlayBlocking(docWithField), true);
+
+    const docWithModal = {
+      ...root,
+      querySelector: () => null,
+      querySelectorAll: (sel) => (String(sel).includes('modal-overlay') ? [modal] : []),
+    };
+    assert.equal(isOverlayBlocking(docWithModal), true);
+    assert.equal(canStartPull(modal, { doc: docWithModal, win: { scrollY: 0 } }), false);
+
+    const docClear = {
+      ...root,
+      querySelector: () => null,
+      querySelectorAll: () => [hiddenModal],
+    };
+    assert.equal(isOverlayBlocking(docClear), false);
+    assert.equal(canStartPull(body, { doc: docClear, win: { scrollY: 0 } }), true);
+    assert.equal(canStartPull(body, { doc: docClear, win: { scrollY: 80 } }), false);
+    assert.equal(canStartPull(inner, { doc: docClear, win: { scrollY: 0 } }), false);
+    assert.equal(canStartPull(atTopInner, { doc: docClear, win: { scrollY: 0 } }), true);
+  } finally {
+    if (prevStyle) globalThis.getComputedStyle = prevStyle;
+    else delete globalThis.getComputedStyle;
+  }
+  assert.ok(PULL_THRESHOLD_PX >= 48);
+});
+
+test('today\'s DateField calendar behaviour is still in the tree and not rewritten by this branch', () => {
+  const dateField = read('../src/components/DateField.jsx');
+  const dateFieldCss = read('../src/components/DateField.css');
+  assert.match(dateField, /date-field-cal is-\$\{popover\.placement\}/);
+  assert.match(dateField, /onIconPointerDown/);
+  assert.match(dateField, /setOpen\(false\)/);
+  assert.match(dateFieldCss, /\.date-field\.is-open/);
+  assert.match(dateFieldCss, /\.date-field-cal\.is-below/);
+  assert.match(dateFieldCss, /position:\s*absolute/);
+  assert.doesNotMatch(dateField, /installPullToRefresh/);
+  assert.doesNotMatch(dateField, /reloadFresh/);
 });
