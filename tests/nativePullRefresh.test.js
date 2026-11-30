@@ -110,6 +110,16 @@ test('mobile document keeps overscroll none and the app installs custom pull-to-
   const ptrCss = read('../src/pullToRefresh.css');
   assert.match(ptrCss, /\.ptr-indicator/);
   assert.match(ptrCss, /pointer-events:\s*none/);
+  assert.match(ptrCss, /--ptr-rotate/);
+  assert.match(ptrCss, /ptr-spin/);
+  assert.match(ptr, /--ptr-rotate/);
+  assert.match(ptr, /<svg class="ptr-spinner"/);
+  assert.doesNotMatch(ptr, /ptr-label/);
+  assert.doesNotMatch(ptr, /Pull to refresh/);
+  assert.doesNotMatch(ptr, /Release to refresh/);
+  assert.doesNotMatch(ptr, /Refreshing…/);
+  assert.doesNotMatch(ptrCss, /Pull to refresh/);
+  assert.doesNotMatch(ptrCss, /Release to refresh/);
 });
 
 test('a cache-busting reload keeps the path, hash and other query params, then strips only the fresh mark', () => {
