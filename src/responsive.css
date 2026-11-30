@@ -292,7 +292,11 @@ select.input-field { text-overflow: ellipsis; white-space: nowrap; overflow: hid
    html/body/#root used overflow-x:hidden, which turns each of them into a scroll box, and the
    content scrolled inside a nested 100dvh overflow:hidden shell. iOS Safari sends the swipe to
    the outer boxes, which have nothing to scroll, so the screen felt locked. overflow-x:clip
-   still blocks sideways scrolling but is not a scroll box. The bottom bar stays position:fixed. */
+   still blocks sideways scrolling but is not a scroll box. The bottom bar stays position:fixed.
+   overscroll-behavior-y stays none so the browser's own refresh does not fire (it can reuse a
+   stale index.html, and it cannot ignore a pull when a modal or date calendar is open, or when
+   an inner scroller is not at the top). A custom pull-to-refresh in pullToRefresh.js does a
+   cache-busting reload instead. The More drawer keeps overscroll-behavior: contain. */
 @media (max-width: 767px) {
   html, body, #root { overflow-x: hidden; overflow-y: visible; }
   @supports (overflow: clip) { html, body, #root { overflow-x: clip; } }

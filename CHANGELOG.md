@@ -2,6 +2,8 @@
 
 ## 2026-11-30 (IST)
 
+- **Pull down on any page to reload the app, including a newly deployed bundle** (branch `feat/enable-native-pull-to-refresh`). Pulling down at the top of a page (iPhone Safari or PWA, and Android Chrome) reloads the current screen and fetches a fresh index.html so a newly deployed build is not hidden behind a cached page. The login token in localStorage stays put, so you remain signed in on the same page. The gesture does not run while a modal or the date calendar is open, or while you are scrolling inside a list or drawer that is not already at the top. Nothing was merged or deployed.
+
 - **Calendar and the phone keyboard are never open together, and the popup no longer jumps on scroll** (branch `fix/date-field-calendar-dismiss`). Tapping the calendar icon blurs the date field so the keyboard closes, then opens only the calendar. Tapping the date field closes the calendar so you can type. Tapping anywhere else closes the calendar and blurs the field, so the keyboard closes too. The popup is positioned against the field (not fixed and recalculated on scroll), so it stays attached when you scroll, and it stays inside the screen width on a 360px phone. Nothing was merged or deployed.
 
 - **The date calendar closes when you tap outside it or into the date field** (branch `fix/date-field-calendar-dismiss`). On a phone, opening the calendar and then tapping the date box to type left the popup open over the numeric keyboard. The calendar now opens only from the calendar icon. Tapping or clicking outside the popup (including the text field) closes it, as does Escape. Taps inside the month and year picker do not close it, and choosing a day still does. Nothing was merged or deployed.
