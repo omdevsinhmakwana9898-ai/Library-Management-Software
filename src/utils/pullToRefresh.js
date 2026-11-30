@@ -98,15 +98,18 @@ export function canStartPull(target, { doc = typeof document !== 'undefined' ? d
   return true;
 }
 
-function setIndicator(indicator, dy, refreshing) {
+function setIndicator(indicator, label, dy, refreshing) {
   const damped = Math.max(0, Math.min(dy * 0.5, 120));
   const armed = damped >= PULL_THRESHOLD_PX;
+  const showRelease = !refreshing && armed;
   indicator.style.setProperty('--ptr-pull', `${damped}px`);
   indicator.style.setProperty('--ptr-rotate', `${Math.round(damped * 3)}deg`);
   indicator.classList.toggle('is-visible', refreshing || damped > 0);
-  indicator.classList.toggle('is-armed', !refreshing && armed);
+  indicator.classList.toggle('is-armed', showRelease);
   indicator.classList.toggle('is-refreshing', !!refreshing);
+  if (label) label.textContent = showRelease ? 'Release to refresh' : '';
   if (refreshing) indicator.setAttribute('aria-label', 'Refreshing');
+  else if (showRelease) indicator.setAttribute('aria-label', 'Release to refresh');
   else indicator.removeAttribute('aria-label');
   return { damped, armed };
 }
@@ -121,8 +124,9 @@ export function installPullToRefresh(win = typeof window !== 'undefined' ? windo
   indicator.className = 'ptr-indicator';
   indicator.setAttribute('role', 'status');
   indicator.setAttribute('aria-live', 'polite');
-  indicator.innerHTML = '<svg class="ptr-spinner" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 1 1-3.16-6.87"/><path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" d="M21 3v6h-6"/></svg>';
+  indicator.innerHTML = '<svg class="ptr-spinner" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 1 1-3.16-6.87"/><path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" d="M21 3v6h-6"/></svg><span class="ptr-label"></span>';
   doc.body.appendChild(indicator);
+  const label = indicator.querySelector('.ptr-label');
 
   let startX = 0;
   let startY = 0;
@@ -134,7 +138,7 @@ export function installPullToRefresh(win = typeof window !== 'undefined' ? windo
     tracking = false;
     pulling = false;
     armed = false;
-    setIndicator(indicator, 0, false);
+    setIndicator(indicator, label, 0, false);
   };
 
   const onStart = (e) => {
@@ -168,7 +172,7 @@ export function installPullToRefresh(win = typeof window !== 'undefined' ? windo
       pulling = true;
     }
     if (e.cancelable) e.preventDefault();
-    armed = setIndicator(indicator, Math.max(0, dy), false).armed;
+    armed = setIndicator(indicator, label, Math.max(0, dy), false).armed;
   };
 
   const onEnd = () => {
@@ -177,7 +181,7 @@ export function installPullToRefresh(win = typeof window !== 'undefined' ? windo
     tracking = false;
     pulling = false;
     if (shouldReload) {
-      setIndicator(indicator, PULL_THRESHOLD_PX * 2, true);
+      setIndicator(indicator, label, PULL_THRESHOLD_PX * 2, true);
       reloadFresh(win);
       return;
     }

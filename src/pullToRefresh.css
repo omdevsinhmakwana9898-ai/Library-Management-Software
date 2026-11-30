@@ -1,5 +1,7 @@
-/* Custom pull-to-refresh indicator. Icon only — no caption. pointer-events:none
-   so it never steals taps from the date field, calendar, or a modal. */
+/* Pull-to-refresh indicator. Icon only while pulling; "Release to refresh"
+   appears with the icon once past the threshold; spinning icon only while
+   reloading. pointer-events:none so it never steals taps from the date
+   field, calendar, or a modal. */
 .ptr-indicator {
   position: fixed;
   top: calc(6px + env(safe-area-inset-top, 0px));
@@ -11,6 +13,8 @@
   width: 32px;
   height: 32px;
   padding: 0;
+  gap: 0;
+  box-sizing: border-box;
   transform: translate(-50%, calc(-40px + var(--ptr-pull, 0px) * 0.65));
   pointer-events: none;
   opacity: 0;
@@ -18,17 +22,37 @@
   border-radius: 50%;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
   transition: opacity 0.12s ease;
+  overflow: hidden;
 }
 .ptr-indicator.is-visible,
 .ptr-indicator.is-refreshing {
   opacity: 1;
 }
+.ptr-indicator.is-armed {
+  width: auto;
+  padding: 0 12px 0 8px;
+  gap: 6px;
+  border-radius: 999px;
+}
 .ptr-spinner {
   width: 18px;
   height: 18px;
   display: block;
+  flex: 0 0 auto;
   color: #003A91;
   transform: rotate(var(--ptr-rotate, 0deg));
+}
+.ptr-label {
+  display: none;
+  white-space: nowrap;
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #0f172a;
+}
+.ptr-indicator.is-armed .ptr-label {
+  display: inline;
 }
 .ptr-indicator.is-refreshing .ptr-spinner {
   animation: ptr-spin 0.7s linear infinite;
