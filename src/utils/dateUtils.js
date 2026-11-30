@@ -118,6 +118,19 @@ export function periodEndDate(startDate, durationMonths = 1, { anchorDay, cycle 
  * Pass anchorDay to keep a 31st / 29 Feb start when this period itself began on a
  * shorter month (for example a renewal that continued from 28 Feb).
  */
+/**
+ * Inclusive end for N months (0 allowed) plus extra calendar days immediately after.
+ * 0 months and 5 days from 1 Dec is 5 Dec; 1 month + 5 days from 1 Dec is 5 Jan.
+ */
+export function periodEndWithExtraDays(startDate, durationMonths = 0, extraDays = 0, opts = {}) {
+  const start = asIso(startDate);
+  const months = Math.max(0, parseInt(durationMonths, 10) || 0);
+  const days = Math.max(0, parseInt(extraDays, 10) || 0);
+  if (months <= 0 && days <= 0) return start;
+  const end = months > 0 ? periodEndDate(start, months, opts) : addDays(start, -1);
+  return days > 0 ? addDays(end, days) : end;
+}
+
 export function calculateSubscriptionExpiry(startDate, durationMonths = 1, anchorDay) {
   return periodEndDate(startDate, durationMonths, { anchorDay });
 }
@@ -183,15 +196,22 @@ export function renewalAnchorDay(start, previousAnchor) {
  */
 export function planRenewalPeriod({
   previousEnd, paidOn, durationMonths = 1, choice = 'continue', freshStart, anchorDay, cycle, alignTo,
-  alignExtraMonths = 0,
+  alignExtraMonths = 0, extraDays = 0, customStart, customEnd,
 } = {}) {
   const paid = asIso(paidOn) || todayIST();
   const longGap = isMoreThanOneMonthLate(previousEnd, paid);
   const useFresh = choice === 'fresh' && longGap;
+  const customFrom = asIso(customStart);
+  const customTo = asIso(customEnd);
+  if (isIsoDate(customFrom) && isIsoDate(customTo) && customTo >= customFrom) {
+    const billingAnchorDay = renewalAnchorDay(customFrom, useFresh ? undefined : anchorDay);
+    return { start: customFrom, end: customTo, longGap, choice: 'custom', billingAnchorDay };
+  }
   const start = useFresh
     ? (asIso(freshStart) || paid)
     : calculateRenewalStartDate(previousEnd, paid);
   const chosen = useFresh ? 'fresh' : 'continue';
+  const days = Math.max(0, parseInt(extraDays, 10) || 0);
   if (alignTo && isIsoDate(asIso(alignTo))) {
     const c = resolvedCycle(cycle);
     let end = asIso(alignTo);
@@ -202,11 +222,15 @@ export function planRenewalPeriod({
       end = cy.end;
       next = addDays(cy.end, 1);
     }
+    if (days > 0) end = addDays(end, days);
     const billingAnchorDay = renewalAnchorDay(start, useFresh ? undefined : anchorDay);
     return { start, end, longGap, choice: chosen, billingAnchorDay };
   }
   const resolvedAnchor = useFresh ? undefined : renewalAnchorDay(start, anchorDay);
-  const end = periodEndDate(start, durationMonths, { anchorDay: resolvedAnchor, cycle });
+  const months = Math.max(0, parseInt(durationMonths, 10) || 0);
+  const end = (months <= 0 && days <= 0)
+    ? periodEndDate(start, durationMonths, { anchorDay: resolvedAnchor, cycle })
+    : periodEndWithExtraDays(start, months, days, { anchorDay: resolvedAnchor, cycle });
   return { start, end, longGap, choice: chosen, billingAnchorDay: resolvedAnchor || Number(String(start).slice(8, 10)) };
 }
 

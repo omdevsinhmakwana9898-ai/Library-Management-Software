@@ -76,6 +76,16 @@ export function formatDurationLabel(count, unit) {
   return `${n} Mo`;
 }
 
+/** "1 Month + 5 Days", "5 Days", or "1 Month". */
+export function formatMixedDurationLabel(months, days) {
+  const m = Math.max(0, parseInt(months, 10) || 0);
+  const d = Math.max(0, parseInt(days, 10) || 0);
+  const parts = [];
+  if (m > 0) parts.push(m === 1 ? '1 Month' : `${m} Months`);
+  if (d > 0) parts.push(d === 1 ? '1 Day' : `${d} Days`);
+  return parts.join(' + ') || '0 Days';
+}
+
 export function durationUnitWord(unit, count = 2) {
   const u = normalizeDurationUnit(unit);
   const plural = Number(count) !== 1;

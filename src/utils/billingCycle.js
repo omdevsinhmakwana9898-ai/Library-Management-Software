@@ -113,6 +113,55 @@ export function cycleFor(date, cfg) {
 /** fee x remaining/total days, rounded once at the end. */
 export const proRate = (fee, remainingDays, totalDays) => Math.round((Number(fee) * remainingDays) / totalDays);
 
+/**
+ * Charge for inclusive calendar days starting at `fromDate`.
+ * The day rate in each calendar month is monthlyFee / days-in-that-month.
+ * `raw` is unrounded so a larger total can be rounded once at the end.
+ */
+export function extraDaysCharge(monthlyFee, fromDate, days) {
+  const n = Math.max(0, parseInt(days, 10) || 0);
+  const fee = Number(monthlyFee) || 0;
+  if (n <= 0 || !fromDate) {
+    return { raw: 0, amount: 0, from: fromDate || null, to: fromDate ? addDays(fromDate, -1) : null, days: 0, segments: [] };
+  }
+  let remaining = n;
+  let cursor = fromDate;
+  let raw = 0;
+  const segments = [];
+  while (remaining > 0) {
+    const { y, m, d } = parse(cursor);
+    const dim = daysInMonth(y, m);
+    const take = Math.min(remaining, dim - d + 1);
+    raw += (fee * take) / dim;
+    const to = addDays(cursor, take - 1);
+    segments.push({ from: cursor, to, days: take, totalDays: dim });
+    remaining -= take;
+    cursor = addDays(cursor, take);
+  }
+  return { raw, amount: Math.round(raw), from: fromDate, to: addDays(fromDate, n - 1), days: n, segments };
+}
+
+/** Walk whole cycles from the day after `fromEnd`, then optional extra calendar days. */
+function extendAfterCycleEnd(fromEnd, cfg, monthly, months, extraDays) {
+  let end = fromEnd;
+  let next = addDays(end, 1);
+  const m = Math.max(0, parseInt(months, 10) || 0);
+  const d = Math.max(0, parseInt(extraDays, 10) || 0);
+  for (let i = 0; i < m; i++) {
+    const cy = cycleFor(next, cfg);
+    end = cy.end;
+    next = addDays(cy.end, 1);
+  }
+  const monthStart = m > 0 ? addDays(fromEnd, 1) : null;
+  const monthEnd = m > 0 ? end : null;
+  let daysCharge = { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
+  if (d > 0) {
+    daysCharge = extraDaysCharge(monthly, next, d);
+    end = daysCharge.to;
+  }
+  return { end, months: m, extraDays: d, monthAmount: m * monthly, monthStart, monthEnd, daysCharge };
+}
+
 /** First admission: pro-rated to the end of the current library cycle (full fee in ANNIVERSARY mode). */
 export function firstAdmissionCharge(fee, joinDate, cfg) {
   const c = cfg.mode ? cfg : cycleConfig(cfg);
@@ -150,26 +199,31 @@ export function bridgeCharge(fee, currentExpiry, cfg) {
  * Renew + "Align to library cycle": by default charge only the bridge to the
  * cycle end (extraMonths = 0). Extra whole cycles can be added on top.
  */
-export function alignedRenewalQuote(fee, currentExpiry, cfg, extraMonths = 0) {
+export function alignedRenewalQuote(fee, currentExpiry, cfg, extraMonths = 0, extraDays = 0) {
   const c = cfg.mode ? cfg : cycleConfig(cfg);
   const bridge = bridgeCharge(fee, currentExpiry, c);
   if (!bridge) return null;
-  const extra = Math.max(0, parseInt(extraMonths, 10) || 0);
   const monthly = Math.round(Number(fee) || 0);
-  let end = bridge.to;
-  let next = addDays(end, 1);
-  for (let i = 0; i < extra; i++) {
-    const cy = cycleFor(next, c);
-    end = cy.end;
-    next = addDays(cy.end, 1);
-  }
+  const ext = extendAfterCycleEnd(bridge.to, c, monthly, extraMonths, extraDays);
+  const amount = Math.round(bridge.amount + ext.monthAmount + ext.daysCharge.raw);
   return {
     ...bridge,
-    extraMonths: extra,
+    gapAmount: bridge.amount,
+    extraMonths: ext.months,
+    extraDays: ext.extraDays,
+    addonMonths: ext.months,
+    addonMonthAmount: ext.monthAmount,
+    addonMonthStart: ext.monthStart,
+    addonMonthEnd: ext.monthEnd,
+    months: ext.months,
     monthly,
+    monthAmount: ext.monthAmount,
+    monthStart: ext.monthStart,
+    monthEnd: ext.monthEnd,
+    daysCharge: ext.daysCharge,
     start: bridge.from,
-    end,
-    amount: bridge.amount + extra * monthly,
+    end: ext.end,
+    amount,
   };
 }
 
@@ -178,25 +232,194 @@ export function alignedRenewalQuote(fee, currentExpiry, cfg, extraMonths = 0) {
  * pro-rated days from the join date to the cycle end (extraMonths = 0).
  * Extra whole cycles can be added on top.
  */
-export function alignedAdmissionQuote(fee, joinDate, cfg, extraMonths = 0) {
+export function alignedAdmissionQuote(fee, joinDate, cfg, extraMonths = 0, extraDays = 0) {
   const c = cfg.mode ? cfg : cycleConfig(cfg);
   const first = firstAdmissionCharge(fee, joinDate, c);
   if (!first || !first.prorated) return null;
-  const extra = Math.max(0, parseInt(extraMonths, 10) || 0);
   const monthly = Math.round(Number(fee) || 0);
-  let end = first.to;
-  let next = addDays(end, 1);
-  for (let i = 0; i < extra; i++) {
-    const cy = cycleFor(next, c);
-    end = cy.end;
-    next = addDays(cy.end, 1);
-  }
+  const ext = extendAfterCycleEnd(first.to, c, monthly, extraMonths, extraDays);
+  const amount = Math.round(first.amount + ext.monthAmount + ext.daysCharge.raw);
   return {
     ...first,
-    extraMonths: extra,
+    gapAmount: first.amount,
+    extraMonths: ext.months,
+    extraDays: ext.extraDays,
+    addonMonths: ext.months,
+    addonMonthAmount: ext.monthAmount,
+    addonMonthStart: ext.monthStart,
+    addonMonthEnd: ext.monthEnd,
+    months: ext.months,
     monthly,
+    monthAmount: ext.monthAmount,
+    monthStart: ext.monthStart,
+    monthEnd: ext.monthEnd,
+    daysCharge: ext.daysCharge,
     start: first.from,
-    end,
-    amount: first.amount + extra * monthly,
+    end: ext.end,
+    amount,
   };
+}
+
+/** Unaligned period: N months from start (optional package price), then extra calendar days. */
+export function unalignedDurationQuote({
+  monthlyFee, monthAmount, start, months = 0, extraDays = 0, endForMonths,
+} = {}) {
+  const m = Math.max(0, parseInt(months, 10) || 0);
+  const d = Math.max(0, parseInt(extraDays, 10) || 0);
+  const monthly = Math.round(Number(monthlyFee) || 0);
+  const monthAmt = m > 0 ? (monthAmount != null ? Math.round(Number(monthAmount)) : m * monthly) : 0;
+  let end = m > 0 ? endForMonths : (start ? addDays(start, -1) : null);
+  let daysCharge = { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
+  if (d > 0 && start) {
+    const from = m > 0 ? addDays(end, 1) : start;
+    daysCharge = extraDaysCharge(monthly, from, d);
+    end = daysCharge.to;
+  }
+  return {
+    start,
+    end,
+    months: m,
+    extraDays: d,
+    monthly,
+    monthAmount: monthAmt,
+    monthStart: m > 0 ? start : null,
+    monthEnd: m > 0 ? endForMonths : null,
+    daysCharge,
+    amount: Math.round(monthAmt + daysCharge.raw),
+  };
+}
+
+
+/**
+ * Regular plan months plus add-on months and days stacked on top.
+ * Regular months use the plan package price; add-on months use the monthly fee.
+ * Breakdown fields let the UI show regular + add-on separately.
+ */
+export function durationWithAddonQuote({
+  monthlyFee,
+  regularMonthAmount,
+  start,
+  regularMonths = 1,
+  addonMonths = 0,
+  addonDays = 0,
+  endForRegular,
+  endForTotalMonths,
+} = {}) {
+  const regular = Math.max(0, parseInt(regularMonths, 10) || 0);
+  const addM = Math.max(0, parseInt(addonMonths, 10) || 0);
+  const addD = Math.max(0, parseInt(addonDays, 10) || 0);
+  const monthly = Math.round(Number(monthlyFee) || 0);
+  const regularAmt = regular > 0
+    ? (regularMonthAmount != null ? Math.round(Number(regularMonthAmount)) : regular * monthly)
+    : 0;
+  const addonMonthAmt = addM * monthly;
+  const totalMonths = regular + addM;
+  const regularEnd = regular > 0 ? endForRegular : (start ? addDays(start, -1) : null);
+  const totalMonthEnd = totalMonths > 0 ? (endForTotalMonths ?? endForRegular) : regularEnd;
+  let end = totalMonths > 0 ? totalMonthEnd : (start ? addDays(start, -1) : null);
+  let daysCharge = { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
+  if (addD > 0 && start) {
+    const from = totalMonths > 0 ? addDays(totalMonthEnd, 1) : start;
+    daysCharge = extraDaysCharge(monthly, from, addD);
+    end = daysCharge.to;
+  }
+  return {
+    start,
+    end,
+    regularMonths: regular,
+    addonMonths: addM,
+    extraDays: addD,
+    months: totalMonths,
+    monthly,
+    regularAmount: regularAmt,
+    addonMonthAmount: addonMonthAmt,
+    monthAmount: regularAmt + addonMonthAmt,
+    regularStart: regular > 0 ? start : null,
+    regularEnd: regular > 0 ? endForRegular : null,
+    monthStart: totalMonths > 0 ? start : null,
+    monthEnd: totalMonths > 0 ? totalMonthEnd : null,
+    addonMonthStart: addM > 0 ? (regular > 0 ? addDays(endForRegular, 1) : start) : null,
+    addonMonthEnd: addM > 0 ? totalMonthEnd : null,
+    daysCharge,
+    amount: Math.round(regularAmt + addonMonthAmt + daysCharge.raw),
+  };
+}
+
+/**
+ * Staff-chosen inclusive start and end. Take as many whole months from the
+ * start as fit (start + N months − 1 <= end), then charge leftover days at
+ * monthlyFee / days-in-that-calendar-month, rounding once at the end.
+ */
+export function customDatesQuote(monthlyFee, start, end) {
+  const monthly = Math.round(Number(monthlyFee) || 0);
+  if (!start || !end || end < start) return null;
+  let months = 0;
+  let monthEnd = null;
+  while (true) {
+    const candidate = addDays(addMonthsAnchored(start, months + 1), -1);
+    if (candidate <= end) {
+      months += 1;
+      monthEnd = candidate;
+    } else {
+      break;
+    }
+  }
+  const monthAmount = months * monthly;
+  const leftoverFrom = months > 0 ? addDays(monthEnd, 1) : start;
+  let daysCharge = { raw: 0, amount: 0, days: 0, from: null, to: null, segments: [] };
+  if (leftoverFrom <= end) {
+    daysCharge = extraDaysCharge(monthly, leftoverFrom, daysInclusive(leftoverFrom, end));
+  }
+  return {
+    start,
+    end,
+    months,
+    monthStart: months > 0 ? start : null,
+    monthEnd,
+    monthAmount,
+    monthly,
+    daysCharge,
+    amount: Math.round(monthAmount + daysCharge.raw),
+  };
+}
+
+/** Human-readable price breakdown so the visible parts add up to the rounded total. */
+export function formatPriceBreakdown(quote) {
+  if (!quote) return '';
+  const fmt = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+  const parts = [];
+  let accounted = 0;
+  const hasGap = Number(quote.gapAmount) > 0 && quote.days > 0 && quote.from && quote.to;
+  if (hasGap) {
+    parts.push(`${fmt(quote.gapAmount)} for ${quote.days} of ${quote.totalDays} days (${quote.from} to ${quote.to})`);
+    accounted += Number(quote.gapAmount) || 0;
+  }
+  const regular = Number(quote.regularMonths) || 0;
+  if (regular > 0) {
+    const label = regular === 1 ? '1 month' : `${regular} months`;
+    const range = quote.regularEnd ? ` (${quote.regularStart || quote.start} to ${quote.regularEnd})` : '';
+    parts.push(`${fmt(quote.regularAmount)} for ${label}${range}`);
+    accounted += Number(quote.regularAmount) || 0;
+  }
+  const addM = Number(quote.addonMonths) || 0;
+  if (addM > 0) {
+    const label = addM === 1 ? '1 add-on month' : `${addM} add-on months`;
+    const range = quote.addonMonthStart && quote.addonMonthEnd ? ` (${quote.addonMonthStart} to ${quote.addonMonthEnd})` : '';
+    parts.push(`${fmt(quote.addonMonthAmount)} for ${label}${range}`);
+    accounted += Number(quote.addonMonthAmount) || 0;
+  } else if (regular === 0) {
+    const m = Number(quote.months || quote.extraMonths) || 0;
+    if (m > 0 && quote.monthEnd) {
+      const mStart = quote.monthStart || quote.start;
+      const label = m === 1 ? '1 month' : `${m} months`;
+      parts.push(`${fmt(quote.monthAmount)} for ${label} (${mStart} to ${quote.monthEnd})`);
+      accounted += Number(quote.monthAmount) || 0;
+    }
+  }
+  if (quote.daysCharge && quote.daysCharge.days > 0) {
+    const dayAmt = quote.amount != null ? Number(quote.amount) - accounted : quote.daysCharge.raw;
+    const d = quote.daysCharge.days;
+    parts.push(`${fmt(dayAmt)} for ${d} day${d === 1 ? '' : 's'} (${quote.daysCharge.from} to ${quote.daysCharge.to})`);
+  }
+  return parts.join(' + ');
 }

@@ -5,13 +5,14 @@ import { useLibrary } from '../../context/LibraryContext';
 import { X, UserPlus, ShieldAlert, AlertCircle, Clock, Check, RefreshCw } from 'lucide-react';
 import { NumericInput } from '../NumericInput';
 import toast from 'react-hot-toast';
-import { calculatePricing, planPricingUnit, durationUnitWord } from '../../utils/pricingCalculator';
+import { calculatePricing, planPricingUnit, durationUnitWord, getPlanBasePrice } from '../../utils/pricingCalculator';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
 import { DateField } from '../DateField';
-import { joiningDateMax, periodEndDate, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
-import { effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, addDays } from '../../utils/billingCycle';
+import { joiningDateMax, periodEndDate, periodEndWithExtraDays, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
+import { effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, durationWithAddonQuote, customDatesQuote, formatPriceBreakdown, addDays } from '../../utils/billingCycle';
+import { DurationEntry, DurationModeToggle } from '../DurationEntry';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
 import { api } from '../../utils/api';
 import { uploadAttachmentFile, makeAttachmentKey } from '../../utils/attachmentUpload';
@@ -172,8 +173,11 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   // Issue #9: remember the system amount so a manual change can be flagged (server checks permission + audits).
   const [suggestedBase, setSuggestedBase] = useState(0);
   const [proRateApplied, setProRateApplied] = useState(null);
-  const [admitAlignExtra, setAdmitAlignExtra] = useState(0);
-  const setBaseAmount = (v) => { setBaseAmountRaw(v); setSuggestedBase(v); setProRateApplied(null); setAdmitAlignExtra(0); };
+  const [admitAddonMonths, setAdmitAddonMonths] = useState(0);
+  const [admitAddonDays, setAdmitAddonDays] = useState(0);
+  const [admitDurationMode, setAdmitDurationMode] = useState('plan');
+  const [admitCustomEnd, setAdmitCustomEnd] = useState('');
+  const setBaseAmount = (v) => { setBaseAmountRaw(v); setSuggestedBase(v); setProRateApplied(null); };
   const [discountType, setDiscountType] = useState('None'); // 'None' | 'Percentage' | 'Fixed'
   const [discountValue, setDiscountValue] = useState(0);
   const [fine, setFine] = useState(0);
@@ -389,20 +393,14 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     if (selectedPlan && selectedPlan.durationPricing && selectedPlan.durationPricing.length > 0) {
       const match = selectedPlan.durationPricing.find(dp => dp.durationMonths === numDur);
       if (match) {
-        setBaseAmount(match.basePrice);
         setDiscountType(match.discountType || 'None');
         setDiscountValue(match.discountValue || 0);
       } else {
-        const oneMonth = selectedPlan.durationPricing.find(d => d.durationMonths === 1);
-        const unitPrice = oneMonth ? Number(oneMonth.basePrice) : (Number(selectedPlan.durationPricing[0].basePrice) / Number(selectedPlan.durationPricing[0].durationMonths));
-        setBaseAmount(unitPrice * numDur);
+        setDiscountType('None');
+        setDiscountValue(0);
       }
-    } else if (selectedPlan) {
-      const unitPrice = selectedPlan.price ? Number(selectedPlan.price) : 0;
-      setBaseAmount(unitPrice * numDur);
-    } else {
-      setBaseAmount(0);
     }
+    applyPlanAdmitPrice(numDur, admitAddonMonths, admitAddonDays, !!proRateApplied);
   };
 
   // Capacity & Physical Seat Availability Check
@@ -458,8 +456,13 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     if (!seatTypeId) errs.seatTypeId = "Please select a seat type.";
     if (!shiftId) errs.shiftId = "Please select an operating shift.";
     if (!planId) errs.planId = "Please select a fee plan.";
-    const parsedDur = Number(durationMonths);
-    if (!parsedDur || parsedDur < 1) errs.durationMonths = "Valid Subscription Duration (>= 1) is required.";
+    if (admitDurationMode === 'endDate') {
+      const start = joiningDate || todayStr;
+      if (!admitCustomEnd || admitCustomEnd < start) errs.durationMonths = "Pick an end date on or after the joining date.";
+    } else {
+      const parsedDur = Number(durationMonths);
+      if (!parsedDur || parsedDur < 1) errs.durationMonths = "Valid Subscription Duration (>= 1) is required.";
+    }
     if (isFixed && !seatNo) errs.seatNo = "Physical seat allocation is required for Fixed desks.";
     const paidOnError = validatePaidOn(paidOn, todayStr);
     if (paidOnError) errs.paidOn = paidOnError;
@@ -525,17 +528,20 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     const anchorDay = Number(String(todayFormatted).slice(8, 10)) || undefined;
     const admissionPlan = plans.find(p => p.id === planId);
     const admissionCycle = effectiveCycleConfig(settings, admissionPlan);
+    const monthlyFee = Number(getPlanBasePrice(admissionPlan, 1) || suggestedBase || 0);
     // Plans with no duration type keep the previous month-based expiry. Pro-rate still follows the library cycle.
-    let calculatedExpiry = admissionPlan?.billingCycle?.mode
-      ? periodEndDate(todayFormatted, durationMonths || 1, { anchorDay, cycle: admissionCycle })
-      : periodEndDate(todayFormatted, durationMonths || 1, { anchorDay });
+    const addonMonths = Math.max(0, parseInt(admitAddonMonths, 10) || 0);
+    const addonDays = Math.max(0, parseInt(admitAddonDays, 10) || 0);
+    const periodOpts = admissionPlan?.billingCycle?.mode ? { anchorDay, cycle: admissionCycle } : { anchorDay };
+    let calculatedExpiry = periodEndWithExtraDays(todayFormatted, Number(durationMonths || 1) + addonMonths, addonDays, periodOpts);
     let proRatedPayload = null;
-    if (proRateApplied) {
-      const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
-      const quote = alignedAdmissionQuote(unit, todayFormatted, admissionCycle, admitAlignExtra)
-        || firstAdmissionCharge(unit, todayFormatted, admissionCycle);
+    if (admitDurationMode === 'endDate') {
+      calculatedExpiry = admitCustomEnd;
+    } else if (proRateApplied) {
+      const quote = alignedAdmissionQuote(monthlyFee, todayFormatted, admissionCycle, addonMonths, addonDays)
+        || firstAdmissionCharge(monthlyFee, todayFormatted, admissionCycle);
       calculatedExpiry = quote.end || quote.to;
-      proRatedPayload = { ...quote, fullFee: Number(suggestedBase), amount: quote.amount };
+      proRatedPayload = { ...quote, fullFee: monthlyFee, amount: quote.amount };
     }
 
     const docRecords = docGroups.map((group) => {
@@ -566,7 +572,11 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       shiftId,
       shift: shifts.find(s => s.id === shiftId)?.name || 'Full Day',
       seatNo: isFixed ? seatNo : 'Non-Fixed Seat',
-      durationMonths: Number(durationMonths),
+      durationMonths: admitDurationMode === 'plan'
+        ? Number(durationMonths)
+        : (customDatesQuote(monthlyFee, todayFormatted, calculatedExpiry)?.months || 0),
+      ...(admitDurationMode === 'plan' && addonMonths > 0 ? { addonMonths } : {}),
+      ...(admitDurationMode === 'plan' && addonDays > 0 ? { extraDays: addonDays } : {}),
       amountPaid: proRatedPayload ? proRatedPayload.amount : Number(baseAmount),
       suggestedAmount: proRatedPayload ? proRatedPayload.amount : Number(suggestedBase),
       ...(!proRatedPayload && Number(baseAmount) !== Number(suggestedBase) ? { amountEdited: true } : {}),
@@ -601,6 +611,55 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
         onPrintReceipt(res.receipt);
       }
       onClose();
+    }
+  };
+
+  const monthlyFeeForAdmitPlan = () => {
+    const selected = plans.find(p => p.id === planId);
+    return Number(getPlanBasePrice(selected, 1) || suggestedBase || 0);
+  };
+
+  const applyPlanAdmitPrice = (regularMonths, addonMonths, addonDays, aligned = !!proRateApplied) => {
+    const selected = plans.find(p => p.id === planId);
+    const cfg = effectiveCycleConfig(settings, selected);
+    const start = joiningDate || todayStr;
+    const monthly = monthlyFeeForAdmitPlan();
+    const regular = Math.max(1, parseInt(regularMonths, 10) || 1);
+    const addM = Math.max(0, parseInt(addonMonths, 10) || 0);
+    const addD = Math.max(0, parseInt(addonDays, 10) || 0);
+    if (aligned && cfg.mode !== 'ANNIVERSARY') {
+      const q = alignedAdmissionQuote(monthly, start, cfg, addM, addD);
+      if (q) {
+        setBaseAmountRaw(q.amount);
+        setProRateApplied({ ...q, fullFee: monthly });
+        return;
+      }
+    }
+    const opts = { anchorDay: Number(String(start).slice(8, 10)) || undefined, cycle: selected?.billingCycle?.mode ? cfg : undefined };
+    const q = durationWithAddonQuote({
+      monthlyFee: monthly,
+      regularMonthAmount: getPlanBasePrice(selected, regular),
+      start,
+      regularMonths: regular,
+      addonMonths: addM,
+      addonDays: addD,
+      endForRegular: periodEndDate(start, regular, opts),
+      endForTotalMonths: periodEndDate(start, regular + addM, opts),
+    });
+    setBaseAmountRaw(q.amount);
+    setSuggestedBase(q.amount);
+    setProRateApplied(null);
+  };
+
+  const applyEndDateAdmitPrice = (end) => {
+    const start = joiningDate || todayStr;
+    if (!end || end < start) return;
+    const q = customDatesQuote(monthlyFeeForAdmitPlan(), start, end);
+    if (q) {
+      setBaseAmountRaw(q.amount);
+      setProRateApplied(null);
+      setAdmitAddonMonths(0);
+      setAdmitAddonDays(0);
     }
   };
 
@@ -935,6 +994,31 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
               {planId && (
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label" style={{ fontSize: '12px' }}>Subscription Duration</label>
+                  <DurationModeToggle
+                    name="admit-duration-mode"
+                    mode={admitDurationMode}
+                    onChange={(next) => {
+                      setAdmitDurationMode(next);
+                      setProRateApplied(null);
+                      setAdmitAddonMonths(0);
+                      setAdmitAddonDays(0);
+                      if (next === 'plan') {
+                        handleDurationChange(durationMonths || 1);
+                      } else {
+                        const start = joiningDate || todayStr;
+                        const end = periodEndDate(start, 1, { anchorDay: Number(String(start).slice(8, 10)) || undefined });
+                        setAdmitCustomEnd(end);
+                        applyEndDateAdmitPrice(end);
+                      }
+                    }}
+                  />
+                  {admitDurationMode === 'endDate' && (
+                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+                      Start is the joining date below. Pick the end date next to it.
+                      {errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
+                    </div>
+                  )}
+                  {admitDurationMode === 'plan' && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <label htmlFor="duration-months-input" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                       {durationUnitWord(planPricingUnit(plans.find(p => p.id === planId)))}:
@@ -971,7 +1055,68 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       }}
                     />
                   </div>
-                  {errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
+                  )}
+                  {admitDurationMode === 'plan' && (
+                    <div className="addon-section" style={{ marginTop: '10px' }}>
+                      <div className="addon-section-label">Add-on</div>
+                      <DurationEntry
+                        idPrefix="admit-addon"
+                        months={admitAddonMonths}
+                        days={admitAddonDays}
+                        onChange={({ months, days }) => {
+                          setAdmitAddonMonths(months);
+                          setAdmitAddonDays(days);
+                          applyPlanAdmitPrice(durationMonths || 1, months, days);
+                        }}
+                      />
+                    </div>
+                  )}
+                  {admitDurationMode === 'plan' && errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
+                </div>
+              )}
+
+              {!isCapacityFull && planId && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '12px' }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontSize: '12px' }}>Period start / joining date</label>
+                    <DateField
+                      className="form-input"
+                      aria-label="Period start / joining date"
+                      value={joiningDate}
+                      max={joiningDateMax(todayStr)}
+                      onChange={(next) => {
+                        setJoiningDate(next);
+                        if (admitDurationMode === 'endDate') {
+                          const end = admitCustomEnd && admitCustomEnd >= next
+                            ? admitCustomEnd
+                            : periodEndDate(next, 1, { anchorDay: Number(String(next).slice(8, 10)) || undefined });
+                          if (end !== admitCustomEnd) setAdmitCustomEnd(end);
+                          const q = customDatesQuote(monthlyFeeForAdmitPlan(), next, end);
+                          if (q) { setBaseAmountRaw(q.amount); setProRateApplied(null); setAdmitAddonMonths(0); setAdmitAddonDays(0); }
+                        } else {
+                          applyPlanAdmitPrice(durationMonths || 1, admitAddonMonths, admitAddonDays, !!proRateApplied);
+                        }
+                      }}
+                    />
+                    {errors.joiningDate && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.joiningDate}</span>}
+                  </div>
+                  {admitDurationMode === 'endDate' && (
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '12px' }}>End date</label>
+                      <DateField
+                        className="form-input"
+                        aria-label="Period end date"
+                        value={admitCustomEnd}
+                        max={joiningDateMax(joiningDate || todayStr)}
+                        onChange={(next) => {
+                          setAdmitCustomEnd(next);
+                          applyEndDateAdmitPrice(next);
+                        }}
+                      />
+                      <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Inclusive last day of the service period.</span>
+                      {errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1002,54 +1147,74 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                   {(() => {
                     const selected = plans.find(p => p.id === planId);
                     const cfg = effectiveCycleConfig(settings, selected);
-                    if (cfg.mode === 'ANNIVERSARY' || !selected) return null;
-                    const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
-                    const quote = alignedAdmissionQuote(unit, joiningDate || todayStr, cfg, proRateApplied ? admitAlignExtra : 0);
-                    if (!quote) return null;
-                    const applyQuote = (extra) => {
-                      const next = alignedAdmissionQuote(unit, joiningDate || todayStr, cfg, extra);
-                      if (!next) return;
-                      setAdmitAlignExtra(extra);
-                      setBaseAmountRaw(next.amount);
-                      setProRateApplied({ ...next, fullFee: Number(suggestedBase) });
-                    };
+                    if (admitDurationMode === 'endDate' || cfg.mode === 'ANNIVERSARY' || !selected) return null;
+                    const monthly = monthlyFeeForAdmitPlan();
+                    const quote = alignedAdmissionQuote(monthly, joiningDate || todayStr, cfg, proRateApplied ? admitAddonMonths : 0, proRateApplied ? admitAddonDays : 0);
+                    if (!quote || !quote.prorated) return null;
                     return (
                       <div data-testid="prorate-box" style={{ fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px' }}>
                         <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
-                          <input type="checkbox" data-testid="admit-align" checked={!!proRateApplied} onChange={e => {
-                            if (e.target.checked) applyQuote(0);
-                            else setBaseAmount(Number(suggestedBase));
+                          <input type="checkbox" checked={!!proRateApplied} onChange={(e) => {
+                            if (e.target.checked) {
+                              applyPlanAdmitPrice(durationMonths || 1, admitAddonMonths, admitAddonDays, true);
+                            } else {
+                              applyPlanAdmitPrice(durationMonths || 1, admitAddonMonths, admitAddonDays, false);
+                            }
                           }} />
                           <span>
                             {proRateApplied
-                              ? (admitAlignExtra > 0
-                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the pro-rated ${quote.days} of ${quote.totalDays} days (₹${(quote.amount - quote.extraMonths * quote.monthly).toLocaleString()} to ${quote.to}), plus ${quote.extraMonths} month${quote.extraMonths === 1 ? '' : 's'} (₹${(quote.extraMonths * quote.monthly).toLocaleString()}). Service period: ${quote.start} to ${quote.end}. Leave unticked to keep a full period from the joining date.`
-                                : `Align to library cycle: charge only the pro-rated ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. Add months below if you also want a full period after that. Leave unticked to keep a full period from the joining date.`)
-                              : `Align to library cycle: by default charge only the pro-rated ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. You can add months after ticking this. Leave unticked to keep a full period from the joining date.`}
+                              ? ((admitAddonMonths > 0 || admitAddonDays > 0)
+                                ? `Align to library cycle: charge ₹${quote.amount.toLocaleString()} — the gap first, then the add-on. Service period: ${quote.start} to ${quote.end}. Leave unticked to keep a full period from the joining date.`
+                                : `Align to library cycle: charge only the pro-rated ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after that. Leave unticked to keep a full period from the joining date.`)
+                              : `Align to library cycle: by default charge only the gap of ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. Add-on months and days above are applied after the gap. Leave unticked to keep a full period from the joining date.`}
                           </span>
                         </label>
-                        {proRateApplied && (
-                          <div className="form-group" style={{ margin: '10px 0 0 26px' }}>
-                            <label className="form-label" htmlFor="admit-align-extra">Add months</label>
-                            <NumericInput
-                              id="admit-align-extra"
-                              className="form-input"
-                              data-testid="admit-align-extra"
-                              value={admitAlignExtra}
-                              min={0}
-                              onChange={(e) => {
-                                const extra = Math.max(0, parseInt(e.target.value, 10) || 0);
-                                applyQuote(extra);
-                              }}
-                            />
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                              0 keeps only the days until the cycle end. 1 adds one full month after that.
-                            </div>
-                          </div>
-                        )}
                       </div>
                     );
                   })()}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }} className="admit-pay-grid">
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '12px' }}>Payment date</label>
+                      <DateField
+                        className="form-input"
+                        aria-label="Payment date"
+                        value={paidOn}
+                        max={todayStr}
+                        min={addDays(todayStr, -60)}
+                        onChange={setPaidOn}
+                      />
+                      <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>The day the fee was paid. It can differ from the period start.</span>
+                      {errors.paidOn && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.paidOn}</span>}
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '12px' }}>Payment Method *</label>
+                      <select
+                        className="form-select"
+                        value={paymentMethod}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setPaymentMethod(val);
+                          if (val === 'Split' && splitBreakdown.length < 2) {
+                            setSplitBreakdown([
+                              { method: 'UPI', amount: '', isManual: false },
+                              { method: 'Cash', amount: '', isManual: false }
+                            ]);
+                          }
+                        }}
+                      >
+                        <option value="">-- Select Payment Method --</option>
+                        <option value="UPI">UPI / QR Code</option>
+                        <option value="Cash">Cash</option>
+                        <option value="Card">Debit / Credit Card</option>
+                        <option value="Bank Transfer">Bank Transfer</option>
+                        <option value="Net Banking">Net banking</option>
+                        <option value="Cheque">Cheque</option>
+                        <option value="Split">Split Payment</option>
+                      </select>
+                      {errors.paymentMethod && <div className="form-error" style={{ color: 'red', fontSize: '11px', marginTop: '4px' }}>{errors.paymentMethod}</div>}
+                    </div>
+                  </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                     <div>
@@ -1087,82 +1252,49 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       ₹{netPayable.toLocaleString()}
                     </span>
                   </div>
+                  {(() => {
+                    const start = joiningDate || todayStr;
+                    const selected = plans.find(p => p.id === planId);
+                    const cfg = effectiveCycleConfig(settings, selected);
+                    const monthly = monthlyFeeForAdmitPlan();
+                    const opts = { anchorDay: Number(String(start).slice(8, 10)) || undefined, cycle: selected?.billingCycle?.mode ? cfg : undefined };
+                    let end = null;
+                    let quote = null;
+                    if (admitDurationMode === 'endDate' && admitCustomEnd) {
+                      end = admitCustomEnd;
+                      quote = customDatesQuote(monthly, start, end);
+                    } else if (proRateApplied) {
+                      quote = alignedAdmissionQuote(monthly, start, cfg, admitAddonMonths, admitAddonDays);
+                      end = quote?.end;
+                    } else {
+                      const regular = Math.max(1, parseInt(durationMonths, 10) || 1);
+                      quote = durationWithAddonQuote({
+                        monthlyFee: monthly,
+                        regularMonthAmount: getPlanBasePrice(selected, regular),
+                        start,
+                        regularMonths: regular,
+                        addonMonths: admitAddonMonths,
+                        addonDays: admitAddonDays,
+                        endForRegular: periodEndDate(start, regular, opts),
+                        endForTotalMonths: periodEndDate(start, regular + (parseInt(admitAddonMonths, 10) || 0), opts),
+                      });
+                      end = quote?.end;
+                    }
+                    if (!end) return null;
+                    const text = formatPriceBreakdown(quote);
+                    return (
+                      <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px', marginTop: '8px' }}>
+                        Service period: <strong>{start}</strong> to <strong>{end}</strong>
+                        {text ? <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div> : null}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
-              {!isCapacityFull && planId && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontSize: '12px' }}>Period start / joining date</label>
-                    <DateField
-                      className="form-input"
-                      aria-label="Period start / joining date"
-                      value={joiningDate}
-                      max={joiningDateMax(todayStr)}
-                      onChange={(next) => {
-                        setJoiningDate(next);
-                        if (proRateApplied) {
-                          const selected = plans.find(p => p.id === planId);
-                          const cfg = effectiveCycleConfig(settings, selected);
-                          const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
-                          const nextQuote = alignedAdmissionQuote(unit, next, cfg, admitAlignExtra);
-                          if (nextQuote) {
-                            setBaseAmountRaw(nextQuote.amount);
-                            setProRateApplied({ ...nextQuote, fullFee: Number(suggestedBase) });
-                          } else {
-                            setBaseAmount(Number(suggestedBase));
-                          }
-                        }
-                      }}
-                    />
-                    {errors.joiningDate && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.joiningDate}</span>}
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontSize: '12px' }}>Payment date</label>
-                    <DateField
-                      className="form-input"
-                      aria-label="Payment date"
-                      value={paidOn}
-                      max={todayStr}
-                      min={addDays(todayStr, -60)}
-                      onChange={setPaidOn}
-                    />
-                    <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>The day the fee was paid. It can differ from the period start.</span>
-                    {errors.paidOn && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.paidOn}</span>}
-                  </div>
-                </div>
-              )}
-
-              {/* Payment Method Selector */}
+              {/* Payment reference and proofs */}
               {!isCapacityFull && planId && (
                 <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontSize: '12px' }}>Payment Method *</label>
-                    <select
-                      className="form-select"
-                      value={paymentMethod}
-                      onChange={e => {
-                        const val = e.target.value;
-                        setPaymentMethod(val);
-                        if (val === 'Split' && splitBreakdown.length < 2) {
-                          setSplitBreakdown([
-                            { method: 'UPI', amount: '', isManual: false },
-                            { method: 'Cash', amount: '', isManual: false }
-                          ]);
-                        }
-                      }}
-                    >
-                      <option value="">-- Select Payment Method --</option>
-                      <option value="UPI">UPI / QR Code</option>
-                      <option value="Cash">Cash</option>
-                      <option value="Card">Debit / Credit Card</option>
-                      <option value="Bank Transfer">Bank Transfer</option>
-                      <option value="Net Banking">Net banking</option>
-                      <option value="Cheque">Cheque</option>
-                      <option value="Split">Split Payment</option>
-                    </select>
-                    {errors.paymentMethod && <div className="form-error" style={{ color: 'red', fontSize: '11px', marginTop: '4px' }}>{errors.paymentMethod}</div>}
-                  </div>
                   <ReferenceField mode={paymentMethod} value={referenceNo} onChange={setReferenceNo} error={errors.referenceNo} />
                   <PaymentProofFields value={paymentProofs} onChange={setPaymentProofs} mode={proofMode} showRequiredError={proofRequiredError} />
 
