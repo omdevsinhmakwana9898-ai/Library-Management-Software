@@ -154,6 +154,8 @@ export const api = {
   health: () => apiRequest('/health'),
   getState: () => apiRequest('/state'),
   getSettings: () => apiRequest('/settings'),
+  idSeriesPreview: (params = '') => apiRequest(`/id-series/preview${params}`),
+  allocateId: (body) => apiRequest('/id-series/allocate', { method: 'POST', body }),
   getCollection: (col) => apiRequest(`/${encodeURIComponent(col)}`),
   saveSettings: (settings) => apiRequest('/settings', { method: 'PUT', body: settings }),
   syncCollection: (col, items) => apiRequest(`/${col}`, { method: 'PUT', body: items }),

@@ -639,7 +639,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     setIsRenewModalOpen(true);
   };
 
-  const handleExecuteRenewal = (e) => {
+  const handleExecuteRenewal = async (e) => {
     e.preventDefault();
     if (!selectedStudent) return;
     if (!renewPaymentMethod) {
@@ -692,7 +692,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     const startStr = period.start;
     const expiryStr = period.end;
     
-    const result = renewSubscription(selectedStudent.id, {
+    const result = await renewSubscription(selectedStudent.id, {
       planId: plan.id,
       planName: `${plan.name} (${formatDurationLabel(renewDuration, planPricingUnit(plan))})`,
       shiftId: renewShiftId || plan.shiftIds?.[0] || selectedStudent.shiftId,
@@ -736,7 +736,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     return { amount: r.amount, days: r.remainingDays, oldFee, newFee, totalDays, newPlanId: newPlan.id, moveDate: todayStr, paidUntil: selectedStudent.expiryDate, suggestedAmount: r.amount };
   })();
 
-  const handleExecuteSeatChange = (e) => {
+  const handleExecuteSeatChange = async (e) => {
     e.preventDefault();
     if (!selectedStudent || !newSeatNo || !newShiftId || !newBlockId || !newSeatTypeId) return;
     const effectiveBranchId = relocateBranchId || selectedStudent.branchId;
@@ -762,7 +762,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       collect: relocCollect, method: relocMethod, referenceNo: relocReferenceNo,
       paymentProofs: relocCollect ? relocProofs : [],
     } : null;
-    const success = changeSeat(selectedStudent.id, newBlockId, newSeatTypeId, newSeatNo, seatChangeReason, newShiftId, effectiveBranchId, priceChange);
+    const success = await changeSeat(selectedStudent.id, newBlockId, newSeatTypeId, newSeatNo, seatChangeReason, newShiftId, effectiveBranchId, priceChange);
     if (success !== false) {
       toast.success(`Desk for ${selectedStudent.name} updated to ${newSeatNo}`);
       setIsSeatModalOpen(false);
@@ -807,7 +807,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     setIsBulkRenewModalOpen(true);
   };
 
-  const handleExecuteBulkRenewal = (e) => {
+  const handleExecuteBulkRenewal = async (e) => {
     e.preventDefault();
     if (bulkRenewTarget.length === 0) return;
     if (!renewPaymentMethod) {
@@ -844,9 +844,9 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     let successCount = 0;
     let skippedCount = 0;
 
-    bulkRenewTarget.forEach(id => {
+    for (const id of bulkRenewTarget) {
       const s = students.find(st => st.id === id);
-      if (!s) return;
+      if (!s) continue;
 
       let planToApply = null;
       let appliedAmount = renewAmount;
@@ -856,7 +856,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       } else {
         planToApply = plans.find(p => p.id === renewPlanId) || plans[0];
       }
-      if (!planToApply) return;
+      if (!planToApply) continue;
 
       const period = renewalPeriodForStudent(s, {
         paidOn: renewPaidOn,
@@ -874,10 +874,10 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
 
       if (isDuplicate) {
         skippedCount++;
-        return;
+        continue;
       }
 
-      const result = renewSubscription(id, {
+      const result = await renewSubscription(id, {
         planId: planToApply.id,
         planName: `${planToApply.name} (${formatDurationLabel(renewDuration, planPricingUnit(planToApply))})`,
         shiftId: renewShiftId || planToApply.shiftId,
@@ -900,7 +900,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       } else {
         successCount++;
       }
-    });
+    }
     
     if (skippedCount > 0) {
       toast.success(`Renewed ${successCount} students. Skipped ${skippedCount} students (already active or duplicate).`);

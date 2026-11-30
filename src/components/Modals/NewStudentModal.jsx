@@ -570,7 +570,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       expiryDate: calculatedExpiry
     };
 
-    const res = addStudent(studentData);
+    const res = await addStudent(studentData);
     if (res && res.student) {
       // Claim the already-uploaded files for this student so a student-scoped fetch can verify ownership.
       await Promise.all(docFiles.map((f) => api.updateDocumentMeta(f.storageKey, { studentId: res.student.id }).catch(() => {})));

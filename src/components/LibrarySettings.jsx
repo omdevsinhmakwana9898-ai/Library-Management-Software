@@ -18,6 +18,7 @@ import {
   createEmptyPermissions, getDefaultPermissionsForRole, countAllowedActions, sanitizeStaffPermissions,
   FINANCIAL_MODULE_IDS, FINANCIAL_MATRIX, applyAllowAllFinancial, isWalletBlockedRole, emptyModuleActions,
   resolveStaffBranchId, resolveStaffBranchIds, showStaffBranchSelector, isMultiBranchStaffRole,
+  isAdminStaffRole,
 } from '../utils/staffPermissions';
 import { getCanonicalSeatTypes } from '../utils/seatTypeUtils';
 import { cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle, CYCLE_MODE_LABELS } from '../utils/billingCycle';
@@ -33,6 +34,8 @@ import { EnquiryFormCard } from './enquiry/EnquiryFormCard';
 import { BrandImageField } from './BrandImageField';
 import { DEFAULT_LIBRARY_LOGO } from '../utils/libraryLogo';
 import { receiptInstructionsEditorValue } from '../utils/receiptInstructions';
+import { IdSeriesSettings } from './IdSeriesSettings';
+import { normalizeIdSeries, idSeriesValidationError } from '../utils/idSeries.js';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -40,7 +43,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const { 
     settings, setSettings, branches, setBranches, staffMembers, setStaffMembers, 
     plans, setPlans, shifts, setShifts, seatTypes, setSeatTypes, sections, setSections,
-    seats, setSeats, students, currentStaff, activeBranchId,
+    seats, setSeats, students, archivedStudents, payments, currentStaff, activeBranchId,
     exportDataJSON, importDataJSON, resetToDemoData,
     getUnsyncedShifts, getUnsyncedPlans, canDeleteShift, canDeletePlan, canDeleteSeatType,
     copyFromBranch, getSetupStatus, generateTestStudents, clearTestData,
@@ -48,6 +51,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   } = useLibrary();
   const { lockedStaffId } = useLibrary();
   const isOwnerSession = !lockedStaffId;
+  const canEditIdSeries = isOwnerSession || isAdminStaffRole(currentStaff?.role);
 
   const canManageWhatsapp = !currentStaff || currentStaff.role === 'Admin' || currentStaff.role === 'Manager' || hasPermission?.('settings', 'manage') || hasPermission?.('settings', 'edit');
 
@@ -156,6 +160,14 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
     paymentProofMode: settings.paymentProofMode || 'OPTIONAL'
   });
 
+  const [idSeriesForm, setIdSeriesForm] = useState(() => normalizeIdSeries(settings.idSeries));
+  const handleSaveIdSeries = (form) => {
+    const err = idSeriesValidationError(form);
+    if (err) return toast.error(err);
+    setSettings((prev) => ({ ...prev, idSeries: normalizeIdSeries(form) }));
+    toast.success('Student and receipt ID series saved.');
+  };
+
   // Keep billingFormData in sync if settings changes externally
   React.useEffect(() => {
     setBillingFormData({
@@ -181,6 +193,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       idProofDeadlineDays: settings.idProofDeadlineDays ?? 7,
     paymentProofMode: settings.paymentProofMode || 'OPTIONAL'
     });
+    setIdSeriesForm(normalizeIdSeries(settings.idSeries));
   }, [settings]);
 
   // Document Types State
@@ -1628,6 +1641,18 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       {/* ======================================================== */}
       {(activeTab === 'billing' || activeTab === 'branding') && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {canEditIdSeries && (
+            <IdSeriesSettings
+              value={idSeriesForm}
+              onChange={setIdSeriesForm}
+              onSave={handleSaveIdSeries}
+              students={students}
+              archivedStudents={archivedStudents}
+              payments={payments}
+              branches={branches}
+              branchId={selectedBranchId !== 'all' ? selectedBranchId : undefined}
+            />
+          )}
           
           {/* Subscription & Flexible Billing Policy (Problem 21) */}
           <div className="premium-card" style={{ padding: '20px' }}>
