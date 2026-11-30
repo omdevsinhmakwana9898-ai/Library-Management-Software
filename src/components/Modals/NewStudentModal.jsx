@@ -5,13 +5,14 @@ import { useLibrary } from '../../context/LibraryContext';
 import { X, UserPlus, ShieldAlert, AlertCircle, Clock, Check, RefreshCw } from 'lucide-react';
 import { NumericInput } from '../NumericInput';
 import toast from 'react-hot-toast';
-import { calculatePricing, planPricingUnit, durationUnitWord } from '../../utils/pricingCalculator';
+import { calculatePricing, planPricingUnit, durationUnitWord, getPlanBasePrice } from '../../utils/pricingCalculator';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
 import { DateField } from '../DateField';
-import { joiningDateMax, periodEndDate, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
-import { effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, addDays } from '../../utils/billingCycle';
+import { joiningDateMax, periodEndDate, periodEndWithExtraDays, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
+import { effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, unalignedDurationQuote, customDatesQuote, formatPriceBreakdown, addDays } from '../../utils/billingCycle';
+import { DurationEntry, DurationModeToggle } from '../DurationEntry';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
 import { api } from '../../utils/api';
 import { uploadAttachmentFile, makeAttachmentKey } from '../../utils/attachmentUpload';
@@ -173,6 +174,12 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const [suggestedBase, setSuggestedBase] = useState(0);
   const [proRateApplied, setProRateApplied] = useState(null);
   const [admitAlignExtra, setAdmitAlignExtra] = useState(0);
+  const [admitDurationMode, setAdmitDurationMode] = useState('plan');
+  const [admitBuilderMonths, setAdmitBuilderMonths] = useState(1);
+  const [admitBuilderDays, setAdmitBuilderDays] = useState(0);
+  const [admitPrimaryUnit, setAdmitPrimaryUnit] = useState('months');
+  const [admitSecondLine, setAdmitSecondLine] = useState(false);
+  const [admitCustomEnd, setAdmitCustomEnd] = useState('');
   const setBaseAmount = (v) => { setBaseAmountRaw(v); setSuggestedBase(v); setProRateApplied(null); setAdmitAlignExtra(0); };
   const [discountType, setDiscountType] = useState('None'); // 'None' | 'Percentage' | 'Fixed'
   const [discountValue, setDiscountValue] = useState(0);
@@ -458,8 +465,17 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     if (!seatTypeId) errs.seatTypeId = "Please select a seat type.";
     if (!shiftId) errs.shiftId = "Please select an operating shift.";
     if (!planId) errs.planId = "Please select a fee plan.";
-    const parsedDur = Number(durationMonths);
-    if (!parsedDur || parsedDur < 1) errs.durationMonths = "Valid Subscription Duration (>= 1) is required.";
+    if (admitDurationMode === 'endDate') {
+      const start = joiningDate || todayStr;
+      if (!admitCustomEnd || admitCustomEnd < start) errs.durationMonths = "Pick an end date on or after the joining date.";
+    } else if (admitDurationMode === 'builder') {
+      const months = Math.max(0, parseInt(admitBuilderMonths, 10) || 0);
+      const days = Math.max(0, parseInt(admitBuilderDays, 10) || 0);
+      if (!proRateApplied && months <= 0 && days <= 0) errs.durationMonths = "Enter a duration in months or days.";
+    } else {
+      const parsedDur = Number(durationMonths);
+      if (!parsedDur || parsedDur < 1) errs.durationMonths = "Valid Subscription Duration (>= 1) is required.";
+    }
     if (isFixed && !seatNo) errs.seatNo = "Physical seat allocation is required for Fixed desks.";
     const paidOnError = validatePaidOn(paidOn, todayStr);
     if (paidOnError) errs.paidOn = paidOnError;
@@ -525,12 +541,31 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     const anchorDay = Number(String(todayFormatted).slice(8, 10)) || undefined;
     const admissionPlan = plans.find(p => p.id === planId);
     const admissionCycle = effectiveCycleConfig(settings, admissionPlan);
+    const monthlyFee = Number(getPlanBasePrice(admissionPlan, 1) || suggestedBase || 0);
     // Plans with no duration type keep the previous month-based expiry. Pro-rate still follows the library cycle.
     let calculatedExpiry = admissionPlan?.billingCycle?.mode
       ? periodEndDate(todayFormatted, durationMonths || 1, { anchorDay, cycle: admissionCycle })
       : periodEndDate(todayFormatted, durationMonths || 1, { anchorDay });
     let proRatedPayload = null;
-    if (proRateApplied) {
+    if (admitDurationMode === 'endDate') {
+      calculatedExpiry = admitCustomEnd;
+    } else if (admitDurationMode === 'builder') {
+      const months = Math.max(0, parseInt(admitBuilderMonths, 10) || 0);
+      const days = Math.max(0, parseInt(admitBuilderDays, 10) || 0);
+      if (proRateApplied) {
+        const quote = alignedAdmissionQuote(monthlyFee, todayFormatted, admissionCycle, months, days)
+          || firstAdmissionCharge(monthlyFee, todayFormatted, admissionCycle);
+        calculatedExpiry = quote.end || quote.to;
+        proRatedPayload = { ...quote, fullFee: monthlyFee, amount: quote.amount };
+      } else {
+        const monthEnd = months > 0
+          ? (admissionPlan?.billingCycle?.mode
+            ? periodEndDate(todayFormatted, months, { anchorDay, cycle: admissionCycle })
+            : periodEndDate(todayFormatted, months, { anchorDay }))
+          : null;
+        calculatedExpiry = periodEndWithExtraDays(todayFormatted, months, days, admissionPlan?.billingCycle?.mode ? { anchorDay, cycle: admissionCycle } : { anchorDay });
+      }
+    } else if (proRateApplied) {
       const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
       const quote = alignedAdmissionQuote(unit, todayFormatted, admissionCycle, admitAlignExtra)
         || firstAdmissionCharge(unit, todayFormatted, admissionCycle);
@@ -566,7 +601,11 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       shiftId,
       shift: shifts.find(s => s.id === shiftId)?.name || 'Full Day',
       seatNo: isFixed ? seatNo : 'Non-Fixed Seat',
-      durationMonths: Number(durationMonths),
+      durationMonths: admitDurationMode === 'plan'
+        ? Number(durationMonths)
+        : admitDurationMode === 'builder'
+          ? Math.max(0, parseInt(admitBuilderMonths, 10) || 0)
+          : (customDatesQuote(monthlyFee, todayFormatted, calculatedExpiry)?.months || 0),
       amountPaid: proRatedPayload ? proRatedPayload.amount : Number(baseAmount),
       suggestedAmount: proRatedPayload ? proRatedPayload.amount : Number(suggestedBase),
       ...(!proRatedPayload && Number(baseAmount) !== Number(suggestedBase) ? { amountEdited: true } : {}),
@@ -601,6 +640,44 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
         onPrintReceipt(res.receipt);
       }
       onClose();
+    }
+  };
+
+  const monthlyFeeForAdmitPlan = () => {
+    const selected = plans.find(p => p.id === planId);
+    return Number(getPlanBasePrice(selected, 1) || suggestedBase || 0);
+  };
+
+  const applyBuilderAdmitPrice = (months, days, aligned = !!proRateApplied) => {
+    const selected = plans.find(p => p.id === planId);
+    const cfg = effectiveCycleConfig(settings, selected);
+    const start = joiningDate || todayStr;
+    const monthly = monthlyFeeForAdmitPlan();
+    if (aligned && cfg.mode !== 'ANNIVERSARY') {
+      const q = alignedAdmissionQuote(monthly, start, cfg, months, days);
+      if (q) {
+        setBaseAmountRaw(q.amount);
+        setProRateApplied({ ...q, fullFee: monthly });
+        return;
+      }
+    }
+    const monthAmount = months > 0 ? getPlanBasePrice(selected, months) : 0;
+    const monthEnd = months > 0 ? periodEndDate(start, months, { anchorDay: Number(String(start).slice(8, 10)) || undefined, cycle: selected?.billingCycle?.mode ? cfg : undefined }) : null;
+    const q = unalignedDurationQuote({ monthlyFee: monthly, monthAmount, start, months, extraDays: days, endForMonths: monthEnd });
+    setBaseAmountRaw(q.amount);
+    setSuggestedBase(monthAmount || monthly);
+    setProRateApplied(null);
+    setAdmitAlignExtra(0);
+  };
+
+  const applyEndDateAdmitPrice = (end) => {
+    const start = joiningDate || todayStr;
+    if (!end || end < start) return;
+    const q = customDatesQuote(monthlyFeeForAdmitPlan(), start, end);
+    if (q) {
+      setBaseAmountRaw(q.amount);
+      setProRateApplied(null);
+      setAdmitAlignExtra(0);
     }
   };
 
@@ -935,6 +1012,54 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
               {planId && (
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label" style={{ fontSize: '12px' }}>Subscription Duration</label>
+                  <DurationModeToggle
+                    name="admit-duration-mode"
+                    mode={admitDurationMode}
+                    onChange={(next) => {
+                      setAdmitDurationMode(next);
+                      setProRateApplied(null);
+                      setAdmitAlignExtra(0);
+                      if (next === 'plan') {
+                        handleDurationChange(durationMonths || 1);
+                      } else if (next === 'builder') {
+                        const months = Math.max(0, parseInt(durationMonths, 10) || 1);
+                        setAdmitBuilderMonths(months);
+                        setAdmitBuilderDays(0);
+                        setAdmitPrimaryUnit('months');
+                        setAdmitSecondLine(false);
+                        applyBuilderAdmitPrice(months, 0, false);
+                      } else {
+                        const start = joiningDate || todayStr;
+                        const end = periodEndDate(start, 1, { anchorDay: Number(String(start).slice(8, 10)) || undefined });
+                        setAdmitCustomEnd(end);
+                        applyEndDateAdmitPrice(end);
+                      }
+                    }}
+                  />
+                  {admitDurationMode === 'builder' && (
+                    <DurationEntry
+                      idPrefix="admit-builder"
+                      months={admitBuilderMonths}
+                      days={admitBuilderDays}
+                      primaryUnit={admitPrimaryUnit}
+                      secondLine={admitSecondLine}
+                      onChange={({ months, days, primaryUnit, secondLine }) => {
+                        setAdmitBuilderMonths(months);
+                        setAdmitBuilderDays(days);
+                        setAdmitPrimaryUnit(primaryUnit);
+                        setAdmitSecondLine(secondLine);
+                        applyBuilderAdmitPrice(months, days);
+                      }}
+                      error={errors.durationMonths}
+                    />
+                  )}
+                  {admitDurationMode === 'endDate' && (
+                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+                      Start is the joining date below. Pick the end date next to it.
+                      {errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
+                    </div>
+                  )}
+                  {admitDurationMode === 'plan' && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <label htmlFor="duration-months-input" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                       {durationUnitWord(planPricingUnit(plans.find(p => p.id === planId)))}:
@@ -971,7 +1096,8 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       }}
                     />
                   </div>
-                  {errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
+                  )}
+                  {admitDurationMode === 'plan' && errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
                 </div>
               )}
 
@@ -1002,9 +1128,19 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                   {(() => {
                     const selected = plans.find(p => p.id === planId);
                     const cfg = effectiveCycleConfig(settings, selected);
-                    if (cfg.mode === 'ANNIVERSARY' || !selected) return null;
-                    const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
-                    const quote = alignedAdmissionQuote(unit, joiningDate || todayStr, cfg, proRateApplied ? admitAlignExtra : 0);
+                    if (admitDurationMode === 'endDate' || cfg.mode === 'ANNIVERSARY' || !selected) return null;
+                    const unit = admitDurationMode === 'builder'
+                      ? monthlyFeeForAdmitPlan()
+                      : Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
+                    const quote = alignedAdmissionQuote(
+                      unit,
+                      joiningDate || todayStr,
+                      cfg,
+                      proRateApplied
+                        ? (admitDurationMode === 'builder' ? admitBuilderMonths : admitAlignExtra)
+                        : 0,
+                      proRateApplied && admitDurationMode === 'builder' ? admitBuilderDays : 0,
+                    );
                     if (!quote) return null;
                     const applyQuote = (extra) => {
                       const next = alignedAdmissionQuote(unit, joiningDate || todayStr, cfg, extra);
@@ -1017,8 +1153,14 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       <div data-testid="prorate-box" style={{ fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px' }}>
                         <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
                           <input type="checkbox" data-testid="admit-align" checked={!!proRateApplied} onChange={e => {
-                            if (e.target.checked) applyQuote(0);
-                            else setBaseAmount(Number(suggestedBase));
+                            if (e.target.checked) {
+                              if (admitDurationMode === 'builder') applyBuilderAdmitPrice(admitBuilderMonths, admitBuilderDays, true);
+                              else applyQuote(0);
+                            } else if (admitDurationMode === 'builder') {
+                              applyBuilderAdmitPrice(admitBuilderMonths, admitBuilderDays, false);
+                            } else {
+                              setBaseAmount(Number(suggestedBase));
+                            }
                           }} />
                           <span>
                             {proRateApplied
@@ -1028,7 +1170,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                               : `Align to library cycle: by default charge only the pro-rated ₹${quote.amount.toLocaleString()} for ${quote.days} of ${quote.totalDays} days (${quote.start} to ${quote.to}). The service period ends at the cycle end. You can add months after ticking this. Leave unticked to keep a full period from the joining date.`}
                           </span>
                         </label>
-                        {proRateApplied && (
+                        {proRateApplied && admitDurationMode === 'plan' && (
                           <div className="form-group" style={{ margin: '10px 0 0 26px' }}>
                             <label className="form-label" htmlFor="admit-align-extra">Add months</label>
                             <NumericInput
@@ -1087,6 +1229,40 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       ₹{netPayable.toLocaleString()}
                     </span>
                   </div>
+                  {(() => {
+                    const start = joiningDate || todayStr;
+                    const selected = plans.find(p => p.id === planId);
+                    const cfg = effectiveCycleConfig(settings, selected);
+                    const monthly = monthlyFeeForAdmitPlan();
+                    let end = null;
+                    let quote = null;
+                    if (admitDurationMode === 'endDate' && admitCustomEnd) {
+                      end = admitCustomEnd;
+                      quote = customDatesQuote(monthly, start, end);
+                    } else if (admitDurationMode === 'builder') {
+                      if (proRateApplied) {
+                        quote = alignedAdmissionQuote(monthly, start, cfg, admitBuilderMonths, admitBuilderDays);
+                        end = quote?.end;
+                      } else {
+                        const monthEnd = admitBuilderMonths > 0 ? periodEndDate(start, admitBuilderMonths, { anchorDay: Number(String(start).slice(8, 10)) || undefined, cycle: selected?.billingCycle?.mode ? cfg : undefined }) : null;
+                        quote = unalignedDurationQuote({ monthlyFee: monthly, monthAmount: getPlanBasePrice(selected, admitBuilderMonths), start, months: admitBuilderMonths, extraDays: admitBuilderDays, endForMonths: monthEnd });
+                        end = quote?.end;
+                      }
+                    } else if (proRateApplied) {
+                      quote = alignedAdmissionQuote(Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1), start, cfg, admitAlignExtra);
+                      end = quote?.end;
+                    } else {
+                      end = periodEndDate(start, durationMonths || 1, { anchorDay: Number(String(start).slice(8, 10)) || undefined, cycle: selected?.billingCycle?.mode ? cfg : undefined });
+                    }
+                    if (!end) return null;
+                    const text = formatPriceBreakdown(quote);
+                    return (
+                      <div style={{ fontSize: '13px', background: 'var(--bg-main)', borderRadius: '8px', padding: '10px 12px', marginTop: '8px' }}>
+                        Service period: <strong>{start}</strong> to <strong>{end}</strong>
+                        {text ? <div className="quote-breakdown">{text}. Total ₹{Number(quote.amount).toLocaleString('en-IN')}.</div> : null}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1101,7 +1277,27 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                       max={joiningDateMax(todayStr)}
                       onChange={(next) => {
                         setJoiningDate(next);
-                        if (proRateApplied) {
+                        if (admitDurationMode === 'endDate') {
+                          const end = admitCustomEnd && admitCustomEnd >= next
+                            ? admitCustomEnd
+                            : periodEndDate(next, 1, { anchorDay: Number(String(next).slice(8, 10)) || undefined });
+                          if (end !== admitCustomEnd) setAdmitCustomEnd(end);
+                          const q = customDatesQuote(monthlyFeeForAdmitPlan(), next, end);
+                          if (q) { setBaseAmountRaw(q.amount); setProRateApplied(null); setAdmitAlignExtra(0); }
+                        } else if (admitDurationMode === 'builder') {
+                          const selected = plans.find(p => p.id === planId);
+                          const cfg = effectiveCycleConfig(settings, selected);
+                          const monthly = monthlyFeeForAdmitPlan();
+                          if (proRateApplied) {
+                            const q = alignedAdmissionQuote(monthly, next, cfg, admitBuilderMonths, admitBuilderDays);
+                            if (q) { setBaseAmountRaw(q.amount); setProRateApplied({ ...q, fullFee: monthly }); }
+                            else applyBuilderAdmitPrice(admitBuilderMonths, admitBuilderDays, false);
+                          } else {
+                            const monthEnd = admitBuilderMonths > 0 ? periodEndDate(next, admitBuilderMonths, { anchorDay: Number(String(next).slice(8, 10)) || undefined, cycle: selected?.billingCycle?.mode ? cfg : undefined }) : null;
+                            const q = unalignedDurationQuote({ monthlyFee: monthly, monthAmount: getPlanBasePrice(selected, admitBuilderMonths), start: next, months: admitBuilderMonths, extraDays: admitBuilderDays, endForMonths: monthEnd });
+                            setBaseAmountRaw(q.amount);
+                          }
+                        } else if (proRateApplied) {
                           const selected = plans.find(p => p.id === planId);
                           const cfg = effectiveCycleConfig(settings, selected);
                           const unit = Number(suggestedBase) / Math.max(1, Number(durationMonths) || 1);
@@ -1117,6 +1313,23 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                     />
                     {errors.joiningDate && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.joiningDate}</span>}
                   </div>
+                  {admitDurationMode === 'endDate' && (
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '12px' }}>End date</label>
+                      <DateField
+                        className="form-input"
+                        aria-label="Period end date"
+                        value={admitCustomEnd}
+                        max={joiningDateMax(joiningDate || todayStr)}
+                        onChange={(next) => {
+                          setAdmitCustomEnd(next);
+                          applyEndDateAdmitPrice(next);
+                        }}
+                      />
+                      <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Inclusive last day of the service period.</span>
+                      {errors.durationMonths && <span style={{ color: '#ef4444', fontSize: '11px', display: 'block', marginTop: '4px' }}>{errors.durationMonths}</span>}
+                    </div>
+                  )}
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label" style={{ fontSize: '12px' }}>Payment date</label>
                     <DateField

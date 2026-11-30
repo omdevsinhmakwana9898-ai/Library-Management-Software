@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cycleFor, firstAdmissionCharge, upgradeCharge, anniversaryDue, bridgeCharge, alignedRenewalQuote, alignedAdmissionQuote, daysInclusive, cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle, proRate } from '../src/utils/billingCycle.js';
+import { cycleFor, firstAdmissionCharge, upgradeCharge, anniversaryDue, bridgeCharge, alignedRenewalQuote, alignedAdmissionQuote, extraDaysCharge, unalignedDurationQuote, customDatesQuote, formatPriceBreakdown, daysInclusive, cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle, proRate } from '../src/utils/billingCycle.js';
 
 const MONTH = { mode: 'CALENDAR_MONTH', calendarBillingDay: 1 };
 
@@ -112,4 +112,26 @@ test('renew align quote matches 19/31 of 2000, and plus one month adds the full 
   assert.deepEqual([onlyGap.amount, onlyGap.days, onlyGap.end], [1226, 19, '2026-12-31']);
   const plusOne = alignedRenewalQuote(2000, '2026-12-12', MONTH, 1);
   assert.deepEqual([plusOne.amount, plusOne.end], [3226, '2027-01-31']);
+});
+
+test('(a) admission 25 Nov + align + 1 Month -> 25 Nov-31 Dec, 2400', () => {
+  const quote = alignedAdmissionQuote(2000, '2026-11-25', MONTH, 1, 0);
+  assert.deepEqual([quote.start, quote.end, quote.amount], ['2026-11-25', '2026-12-31', 2400]);
+});
+
+test('(d) extra days charge uses the calendar month of those days', () => {
+  const only = extraDaysCharge(2000, '2026-12-01', 5);
+  assert.deepEqual([only.from, only.to, only.days], ['2026-12-01', '2026-12-05', 5]);
+  assert.equal(only.amount, Math.round((5 * 2000) / 31));
+});
+
+test('custom dates 25 Nov 2026-4 Feb 2027: 2 months then leftover days, rounded once', () => {
+  const quote = customDatesQuote(2000, '2026-11-25', '2027-02-04');
+  assert.equal(quote.months, 2);
+  assert.equal(quote.monthEnd, '2027-01-24');
+  assert.deepEqual([quote.daysCharge.from, quote.daysCharge.to, quote.daysCharge.days], ['2027-01-25', '2027-02-04', 11]);
+  const raw = 4000 + (7 * 2000) / 31 + (4 * 2000) / 28;
+  assert.equal(quote.amount, Math.round(raw));
+  assert.equal(quote.end, '2027-02-04');
+  assert.match(formatPriceBreakdown(quote), /2 months \(2026-11-25 to 2027-01-24\)/);
 });

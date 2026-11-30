@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyRenewalToStudent, calculateRenewalStartDate, isMoreThanOneMonthLate,
-  joiningDateMax, periodEndDate, renewalPeriodForStudent, validateJoiningDate, validatePaidOn,
+  joiningDateMax, periodEndDate, periodEndWithExtraDays, renewalPeriodForStudent, validateJoiningDate, validatePaidOn,
 } from '../src/utils/dateUtils.js';
-import { addMonthsAnchored, effectiveCycleConfig, alignedRenewalQuote } from '../src/utils/billingCycle.js';
+import { addMonthsAnchored, effectiveCycleConfig, alignedRenewalQuote, unalignedDurationQuote, customDatesQuote } from '../src/utils/billingCycle.js';
 
 const nov = { expiryDate: '2026-11-30', joinedDate: '2026-11-01', billingAnchorDay: 1 };
 
@@ -221,4 +221,93 @@ test('align plus one month extends through the next cycle and adds the monthly f
   );
   assert.equal(saved.expiryDate, '2027-01-31');
   assert.equal(saved.expiryDate, quote.end);
+});
+
+test('(b) renew from 1 Dec, 1 Month + 5 Days -> 1 Dec-5 Jan, 2323', () => {
+  const student = { expiryDate: '2026-11-30', billingAnchorDay: 1, joinedDate: '2026-11-01' };
+  const period = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 1, extraDays: 5 });
+  assert.deepEqual([period.start, period.end], ['2026-12-01', '2027-01-05']);
+  const monthEnd = periodEndWithExtraDays('2026-12-01', 1, 0);
+  assert.equal(monthEnd, '2026-12-31');
+  const quote = unalignedDurationQuote({
+    monthlyFee: 2000, monthAmount: 2000, start: '2026-12-01', months: 1, extraDays: 5, endForMonths: monthEnd,
+  });
+  assert.equal(quote.amount, 2323);
+  assert.equal(quote.end, '2027-01-05');
+  const saved = applyRenewalToStudent(
+    student,
+    { startDate: period.start, endDate: period.end, durationMonths: 1, extraDays: 5 },
+    { amount: quote.amount },
+    { billingAnchorDay: period.billingAnchorDay },
+  );
+  assert.equal(saved.expiryDate, '2027-01-05');
+});
+
+test('(c) renew 13 Dec align + 1 Month + 5 Days -> 13 Dec-5 Feb', () => {
+  const student = { expiryDate: '2026-12-12', billingAnchorDay: 12 };
+  const period = renewalPeriodForStudent(student, {
+    paidOn: '2026-12-12', durationMonths: 1, cycle: MONTH, alignTo: '2026-12-31', alignExtraMonths: 1, extraDays: 5,
+  });
+  assert.deepEqual([period.start, period.end], ['2026-12-13', '2027-02-05']);
+  const quote = alignedRenewalQuote(2000, '2026-12-12', MONTH, 1, 5);
+  assert.deepEqual([quote.start, quote.end], ['2026-12-13', '2027-02-05']);
+  const raw = 1226 + 2000 + (5 * 2000) / 28;
+  assert.equal(quote.amount, Math.round(raw));
+});
+
+test('(d) days only 5 Days from 1 Dec -> 1-5 Dec', () => {
+  const student = { expiryDate: '2026-11-30', billingAnchorDay: 1 };
+  const period = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 0, extraDays: 5 });
+  assert.deepEqual([period.start, period.end], ['2026-12-01', '2026-12-05']);
+  const quote = unalignedDurationQuote({
+    monthlyFee: 2000, start: '2026-12-01', months: 0, extraDays: 5,
+  });
+  assert.deepEqual([quote.start, quote.end, quote.amount], ['2026-12-01', '2026-12-05', Math.round((5 * 2000) / 31)]);
+});
+
+test('custom dates on a renewal save the chosen end, and the next start is the day after', () => {
+  const student = { expiryDate: '2026-11-24', billingAnchorDay: 25, joinedDate: '2026-10-25' };
+  const period = renewalPeriodForStudent(student, {
+    paidOn: '2026-11-25', customStart: '2026-11-25', customEnd: '2027-02-04',
+  });
+  assert.deepEqual([period.start, period.end], ['2026-11-25', '2027-02-04']);
+  assert.equal(calculateRenewalStartDate(period.end), '2027-02-05');
+  assert.equal(customDatesQuote(2000, period.start, period.end).amount, Math.round(4000 + (7 * 2000) / 31 + (4 * 2000) / 28));
+});
+
+test('regular 1, 2 and 3 month renewals are unchanged', () => {
+  const student = { expiryDate: '2026-11-30', billingAnchorDay: 1, joinedDate: '2026-11-01' };
+  const one = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 1 });
+  assert.deepEqual([one.start, one.end, one.billingAnchorDay], ['2026-12-01', '2026-12-31', 1]);
+  const two = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 2 });
+  assert.deepEqual([two.start, two.end, two.billingAnchorDay], ['2026-12-01', '2027-01-31', 1]);
+  const three = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: 3 });
+  assert.deepEqual([three.start, three.end, three.billingAnchorDay], ['2026-12-01', '2027-02-28', 1]);
+
+  const mid = { expiryDate: '2026-10-15', joinedDate: '2026-09-16', billingAnchorDay: 16 };
+  assert.deepEqual(
+    [1, 2, 3].map((n) => {
+      const p = renewalPeriodForStudent(mid, { paidOn: '2026-10-15', durationMonths: n });
+      return [p.start, p.end];
+    }),
+    [['2026-10-16', '2026-11-15'], ['2026-10-16', '2026-12-15'], ['2026-10-16', '2027-01-15']],
+  );
+});
+
+test('regular admission 1, 2 and 3 month periods are unchanged', () => {
+  assert.equal(periodEndDate('2026-11-25', 1, { anchorDay: 25 }), '2026-12-24');
+  assert.equal(periodEndDate('2026-11-25', 2, { anchorDay: 25 }), '2027-01-24');
+  assert.equal(periodEndDate('2026-11-25', 3, { anchorDay: 25 }), '2027-02-24');
+  assert.equal(periodEndDate('2027-01-31', 1, { anchorDay: 31 }), '2027-02-27');
+  assert.equal(periodEndDate('2027-01-31', 2, { anchorDay: 31 }), '2027-03-30');
+  assert.equal(periodEndDate('2027-01-31', 3, { anchorDay: 31 }), '2027-04-29');
+});
+
+test('a regular 1/2/3 month period is the same whether extra days are omitted or zero', () => {
+  const student = { expiryDate: '2026-11-30', billingAnchorDay: 1, joinedDate: '2026-11-01' };
+  for (const n of [1, 2, 3]) {
+    const plain = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: n });
+    const zero = renewalPeriodForStudent(student, { paidOn: '2026-11-30', durationMonths: n, extraDays: 0 });
+    assert.deepEqual([zero.start, zero.end, zero.billingAnchorDay], [plain.start, plain.end, plain.billingAnchorDay]);
+  }
 });
