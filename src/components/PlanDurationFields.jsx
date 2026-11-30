@@ -1,5 +1,6 @@
 import React from 'react';
 import { NumericInput } from './NumericInput';
+import { DateField } from './DateField';
 import { CYCLE_MODES, CYCLE_MODE_LABELS } from '../utils/billingCycle';
 
 const HINTS = {
@@ -41,12 +42,12 @@ export function PlanDurationFields({ value, onChange }) {
       {(mode === 'N_DAYS' || mode === 'YEARLY') && (
         <div className="form-group" style={{ marginTop: '10px', marginBottom: 0 }}>
           <label className="form-label" style={{ fontSize: '12px', fontWeight: 600 }}>Cycle start date</label>
-          <input
-            type="date"
+          <DateField
             className="form-input"
             aria-label="Cycle start date"
             value={value?.cycleAnchorDate || ''}
-            onChange={e => set({ cycleAnchorDate: e.target.value })}
+            allowEmpty
+            onChange={(next) => set({ cycleAnchorDate: next })}
           />
         </div>
       )}

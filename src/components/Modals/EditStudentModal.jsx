@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { X, Save } from 'lucide-react';
 import { useLibrary } from '../../context/LibraryContext';
 import toast from 'react-hot-toast';
+import { DateField } from '../DateField';
 
 export const EditStudentModal = ({ isOpen, onClose, student, onSaveComplete }) => {
   const { updateStudentDetails, settings } = useLibrary();
@@ -151,11 +152,12 @@ export const EditStudentModal = ({ isOpen, onClose, student, onSaveComplete }) =
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
               <div className="form-group">
                 <label className="form-label">Date of Birth</label>
-                <input 
-                  type="date" 
-                  className="form-input" 
-                  value={formData.dob} 
-                  onChange={(e) => setFormData({...formData, dob: e.target.value})} 
+                <DateField
+                  className="form-input"
+                  aria-label="Date of Birth"
+                  value={formData.dob}
+                  allowEmpty
+                  onChange={(next) => setFormData({ ...formData, dob: next })}
                 />
               </div>
               <div className="form-group">
