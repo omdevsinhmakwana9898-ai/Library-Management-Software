@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useHistoryLayer } from '../utils/useBackClose';
 import { useLibrary } from '../context/LibraryContext';
 import { CreditCard, Printer, Search, DollarSign, Calendar, UserCheck, Filter, X } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -24,6 +25,7 @@ export const PaymentManager = ({ onPrintReceipt }) => {
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [viewPayment, setViewPayment] = useState(null);
+  useHistoryLayer(viewPayment, setViewPayment);
 
   const uniqueStaff = useMemo(() => {
     return Array.from(new Set(payments.map(p => p.staffName).filter(Boolean)));

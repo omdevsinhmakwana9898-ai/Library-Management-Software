@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useHistoryLayer } from '../utils/useBackClose';
 import toast from 'react-hot-toast';
 import { api } from '../utils/api';
 import { DatePeriodSelect, FiltersMenu, datePeriodLabel } from './FiltersMenu';
@@ -123,6 +124,7 @@ export function CollectionDetails({ query, data, loading, onQuery, onBack }) {
   const [draft, setDraft] = useState(query);
   const [record, setRecord] = useState(null);
   const [detail, setDetail] = useState(null);
+  useHistoryLayer(record, (v) => { setRecord(v); if (!v) setDetail(null); });
   useEffect(() => { setDraft(query); }, [query]);
   const set = (k) => (e) => setDraft(d => ({ ...d, [k]: e.target.value }));
   const apply = (e) => {

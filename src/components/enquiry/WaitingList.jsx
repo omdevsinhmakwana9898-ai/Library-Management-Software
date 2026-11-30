@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useHistoryLayer } from '../../utils/useBackClose';
 import { Phone, QrCode, UserPlus } from 'lucide-react';
 import { api } from '../../utils/api';
 import { formatIndianMobile, normalizeIndianMobile, telHref, timeAgo } from '../../utils/enquiry';
@@ -14,6 +15,7 @@ export function WaitingList({ onAdmit }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [qrOpen, setQrOpen] = useState(false);
+  useHistoryLayer(qrOpen, setQrOpen);
 
   const load = () => {
     setError('');
