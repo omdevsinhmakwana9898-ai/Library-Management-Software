@@ -726,8 +726,6 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     setRenewAddonMonths(0);
     setRenewAddonDays(0);
     setRenewDurationMode('plan');
-    setRenewBuilderMonths(1);
-    setRenewBuilderDays(0);
     setRenewCustomEnd('');
     setIsRenewModalOpen(true);
   };
