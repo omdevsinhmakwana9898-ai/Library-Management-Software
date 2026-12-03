@@ -158,7 +158,13 @@ export const api = {
   allocateId: (body) => apiRequest('/id-series/allocate', { method: 'POST', body }),
   getCollection: (col) => apiRequest(`/${encodeURIComponent(col)}`),
   saveSettings: (settings) => apiRequest('/settings', { method: 'PUT', body: settings }),
-  syncCollection: (col, items) => apiRequest(`/${col}`, { method: 'PUT', body: items }),
+  syncCollection: (col, items, { baseVersion, deletedKeys } = {}) => {
+    const headers = {};
+    if (baseVersion) headers['X-Base-Version'] = baseVersion;
+    if (deletedKeys?.length) headers['X-Deleted-Keys'] = JSON.stringify(deletedKeys);
+    return apiRequest(`/${col}`, { method: 'PUT', body: items, headers });
+  },
+  syncVersions: (cols) => apiRequest(`/sync-version${cols?.length ? `?cols=${cols.join(',')}` : ''}`, { timeoutMs: 8000 }),
   authConfig: () => apiRequest('/auth/config'),
   googleStartUrl: () => `${API_BASE}/auth/google/start`,
   login: async (credentials) => { const r = await apiRequest('/auth/login', { method: 'POST', body: credentials }); setToken(r.token); return r; },
@@ -371,9 +377,9 @@ export const api = {
  * Keys that were not loaded this session are ignored. See syncQueue.js.
  */
 export function createSyncQueue(opts = {}) {
-  const write = opts.write || (async (key, value) => {
-    if (key === 'settings') await api.saveSettings(value);
-    else await api.syncCollection(key, value);
+  const write = opts.write || (async (key, value, extra) => {
+    if (key === 'settings') { await api.saveSettings(value); return null; }
+    return api.syncCollection(key, value, extra);
   });
   return makeSyncQueue({ ...opts, write });
 }

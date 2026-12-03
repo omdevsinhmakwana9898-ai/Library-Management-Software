@@ -129,7 +129,8 @@ test('soft-deleted and duplicate desks do not keep the desk cap full', async () 
 
 test('removing a student at the cap lets a new admission through; leftover students do not count', async () => {
   await plan('stu1', { studentLimit: 1, deskLimit: 20 });
-  assert.equal((await call('PUT', '/api/students', { token: A(), body: [] })).status, 200);
+  const existing = (await call('GET', '/api/students', { token: A() })).body.map(x => x.id);
+  assert.equal((await call('PUT', '/api/students', { token: A(), body: [], headers: { 'X-Deleted-Keys': JSON.stringify(existing) } })).status, 200);
   const today = todayIn();
   const active = { id: 'STAY', name: 'Stay', expiryDate: '2099-01-01' };
   assert.equal((await call('POST', '/api/students', { token: A(), body: active })).status, 201);
@@ -141,12 +142,12 @@ test('removing a student at the cap lets a new admission through; leftover stude
     { id: 'CAN', name: 'Cancelled', status: 'Cancelled', expiryDate: '2099-01-01' },
     { id: 'EXP', name: 'Expired', expiryDate: '2020-01-01', graceDaysSnapshot: 0, expiredPeriodDaysSnapshot: 0 },
   ];
-  assert.equal((await call('PUT', '/api/students', { token: A(), body: leftover })).status, 200);
+  assert.equal((await call('PUT', '/api/students', { token: A(), body: leftover, headers: { 'X-Deleted-Keys': JSON.stringify(['STAY']) } })).status, 200);
   const sum = (await call('GET', '/api/students-summary', { token: A() })).body;
   assert.equal(sum.capacity.used, 0);
   assert.equal((await call('POST', '/api/students', { token: A(), body: { id: 'NEW', name: 'New', expiryDate: addDays(today, 30) } })).status, 201);
 
-  assert.equal((await call('PUT', '/api/students', { token: A(), body: leftover })).status, 200);
+  assert.equal((await call('PUT', '/api/students', { token: A(), body: leftover, headers: { 'X-Deleted-Keys': JSON.stringify(['NEW']) } })).status, 200);
   const usage = await call('GET', '/api/subscription', { token: A() });
   assert.equal(usage.body.usage.students, 0);
 });
