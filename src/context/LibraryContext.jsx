@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { isSubscriptionLockError } from '../utils/subscriptionLock';
+import { rebaseList } from '../utils/syncRebase.js';
 import { api, createSyncQueue, LOCKED_CONFIG_COLLECTIONS, SYNCED_COLLECTIONS } from '../utils/api';
 import { getDefaultPermissionsForRole, syncLegacyPermissions, staffAllows, sanitizeStaffPermissions, staffLockedBranchId, staffAllowedBranchIds } from '../utils/staffPermissions';
 import { isShiftInPlan, resolveCanonicalShift, getCanonicalShifts, normalizeShiftName, shiftsOverlap } from '../utils/shiftUtils';
@@ -741,9 +742,12 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   const [backendStatus, setBackendStatus] = useState('connecting'); // 'connecting' | 'online' | 'offline'
   const syncRef = useRef(null);
   const applyRemoteStateRef = useRef(null);
+  const staleRef = useRef(null);
   if (!syncRef.current) {
     let warned = false;
     syncRef.current = createSyncQueue({
+      // Another browser saved first: reload the fresh data, keep this browser's unsaved entry, save again.
+      onStale: (key) => staleRef.current?.(key),
       onError: (key, e) => {
         if (isSubscriptionLockError(e)) return;
         // Server-side business rule (e.g. seat double booking): show the reason and
@@ -788,12 +792,96 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       const items = remote[c] || [];
       // Keep the signed-in staff user when the server list is empty, but still allow later saves.
       if (c === 'staffMembers' && items.length === 0) { sync.markLoaded(c); return; }
-      sync.markSynced(c, items);
+      sync.markSynced(c, items, remote.versions?.[c]);
       setters[c](items);
     });
   };
 
   applyRemoteStateRef.current = applyRemoteState;
+
+  // ---- Live sync between browsers -------------------------------------------------------
+  const collectionSetters = {
+    branches: setBranches, sections: setSections, seatTypes: setSeatTypes, seats: setSeats,
+    shifts: setShifts, plans: setPlans, staffMembers: setStaffMembers, students: setStudents,
+    archivedStudents: setArchivedStudents, expenses: setExpenses, payments: setPayments, waitingList: setWaitingList,
+  };
+  const staleHitsRef = useRef({ n: 0, at: 0 });
+  staleRef.current = async (key) => {
+    const sync = syncRef.current;
+    const now = Date.now();
+    staleHitsRef.current = now - staleHitsRef.current.at > 30000 ? { n: 1, at: now } : { n: staleHitsRef.current.n + 1, at: staleHitsRef.current.at };
+    try {
+      const remote = await api.getState();
+      if (staleHitsRef.current.n > 5) {
+        toast.error('Data keeps changing on another device. Please wait a moment and try again.', { id: `sync-${key}` });
+        applyRemoteState(remote);
+        return;
+      }
+      const local = latestStateRef.current;
+      for (const c of SYNCED_COLLECTIONS) {
+        if (!Array.isArray(remote[c]) || !collectionSetters[c]) continue;
+        if (c === key) {
+          const mine = sync.getPending(c) ?? local[c];
+          const merged = rebaseList(c, sync.getLastItems(c), mine, remote[c]);
+          sync.markSynced(c, remote[c], remote.versions?.[c]);
+          collectionSetters[c](merged);
+          sync.queue(c, merged);
+        } else if (!sync.isDirty(c)) {
+          sync.markSynced(c, remote[c], remote.versions?.[c]);
+          collectionSetters[c](remote[c]);
+        }
+      }
+      toast('Updated with the latest changes from another device. Saving your entry again…', { id: `sync-${key}`, duration: 2500 });
+      // Anything that was waiting behind the refused save goes again.
+      for (const k of sync.pendingKeys()) if (k !== key) sync.queue(k, sync.getPending(k));
+    } catch (e) {
+      console.warn('[API] Stale reload failed:', e?.message);
+    }
+  };
+
+  const pollingRef = useRef(false);
+  const syncNow = async () => {
+    const sync = syncRef.current;
+    if (pollingRef.current || !sync?.isEnabled() || (typeof document !== 'undefined' && document.hidden)) return false;
+    pollingRef.current = true;
+    try {
+      const { versions } = await api.syncVersions(SYNCED_COLLECTIONS);
+      const moved = SYNCED_COLLECTIONS.filter(c => versions?.[c] && versions[c] !== sync.getVersion(c) && !sync.isDirty(c));
+      if (!moved.length) return false;
+      const remote = await api.getState();
+      let changed = false;
+      for (const c of moved) {
+        // Never overwrite a collection this browser is saving or has unsaved edits in.
+        if (sync.isDirty(c) || !Array.isArray(remote[c])) continue;
+        sync.markSynced(c, remote[c], remote.versions?.[c]);
+        collectionSetters[c](remote[c]);
+        changed = true;
+      }
+      return changed;
+    } catch {
+      return false;
+    } finally {
+      pollingRef.current = false;
+    }
+  };
+  const syncNowRef = useRef(syncNow);
+  syncNowRef.current = syncNow;
+
+  useEffect(() => {
+    if (backendStatus !== 'online') return undefined;
+    const tick = () => { syncNowRef.current?.(); };
+    const timer = setInterval(tick, 20000);
+    const onVisible = () => { if (!document.hidden) tick(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', tick);
+    window.addEventListener('online', tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', tick);
+      window.removeEventListener('online', tick);
+    };
+  }, [backendStatus]);
 
   // Plan is locked: GET /state is 402. Load only the config the server still serves,
   // mark those keys synced, and only then enable sync. Anything not loaded (students,
@@ -2973,6 +3061,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       backendStatus,
       isRefreshing,
       refreshData,
+      syncNow,
       readOnly,
       lockedStaffId,
       // Central helpers

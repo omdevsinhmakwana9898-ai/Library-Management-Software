@@ -25,7 +25,7 @@ test('capacity counts active students, blocks growth past limit and restore over
   assert.equal((await call('POST', '/api/students', { token: A(), body: stu('4') })).status, 409);
   // archive #2 → frees a slot (archived not counted)
   assert.equal((await call('PUT', '/api/archivedStudents', { token: A(), body: [stu('2', { status: 'Archived' })] })).status, 200);
-  assert.equal((await call('PUT', '/api/students', { token: A(), body: [stu('1')] })).status, 200);
+  assert.equal((await call('PUT', '/api/students', { token: A(), body: [stu('1')], headers: { 'X-Deleted-Keys': JSON.stringify(['2']) } })).status, 200);
   assert.equal((await call('PUT', '/api/students', { token: A(), body: [stu('1'), stu('3')] })).status, 200);
   // restoring #2 now would exceed the limit
   const restore = await call('PUT', '/api/students', { token: A(), body: [stu('1'), stu('3'), stu('2')] });
@@ -39,7 +39,7 @@ test('capacity counts active students, blocks growth past limit and restore over
 
 test('history records renewal, shift/branch change, archive and restore; never rewritten', async () => {
   await call('PUT', '/api/students', { token: A(), body: [stu('1', { name: 'Renamed' }), stu('3'), stu('2')] }); // restore #2
-  await call('PUT', '/api/archivedStudents', { token: A(), body: [] });
+  await call('PUT', '/api/archivedStudents', { token: A(), body: [], headers: { 'X-Deleted-Keys': JSON.stringify(['2']) } });
   await call('PUT', '/api/students', { token: A(), body: [stu('1', { expiryDate: '2099-02-01', shiftId: 'EVE', branchId: 'B2' }), stu('3'), stu('2')] });
   const h1 = (await call('GET', '/api/students/1/history', { token: A() })).body.map(e => e.type);
   for (const t of ['admitted', 'renewed', 'shift_changed', 'branch_changed']) assert.ok(h1.includes(t), t + ' in ' + h1);
@@ -50,7 +50,7 @@ test('history records renewal, shift/branch change, archive and restore; never r
 });
 
 test('permanent delete needs confirmation, is audited and keeps payments', async () => {
-  await call('PUT', '/api/students', { token: A(), body: [stu('1'), stu('3')] });
+  await call('PUT', '/api/students', { token: A(), body: [stu('1'), stu('3')], headers: { 'X-Deleted-Keys': JSON.stringify(['2']) } });
   await call('PUT', '/api/archivedStudents', { token: A(), body: [stu('2', { status: 'Archived' })] });
   await call('POST', '/api/payments', { token: A(), body: { receiptNo: 'P-2', studentId: '2', amount: 500, netTotal: 500, method: 'Cash', date: '2026-10-01' } });
   assert.equal((await call('DELETE', '/api/archived-students/2', { token: A(), body: {} })).status, 400);

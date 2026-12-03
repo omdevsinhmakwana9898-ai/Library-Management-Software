@@ -37,8 +37,10 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const { 
     settings, branches, sections, plans, shifts, seatTypes, addStudent, students, archivedStudents, 
     todayStr, getAvailableEligibleSeats, canAdmitStudent, addToWaitingList, getMatchingPlans, getUnsyncedShifts, getUnsyncedPlans,
-    currentStaff, lockedStaffId
+    currentStaff, lockedStaffId, syncNow
   } = useLibrary();
+  // Opening the admission form pulls the latest students/seats from the server first.
+  useEffect(() => { if (isOpen) syncNow?.(); }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const canEditAmount = clientCanEditAmount({ lockedStaffId, currentStaff, settings });
   const proofMode = paymentProofModeOf(settings);
   const [proofRequiredError, setProofRequiredError] = useState(false);

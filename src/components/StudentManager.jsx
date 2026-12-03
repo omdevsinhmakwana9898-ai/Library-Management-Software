@@ -239,7 +239,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     renewSubscription, changeSeat, extendStudentDueDate, archiveStudent,
     cancelAdmission, cancelRenewalTransaction, getValidDesksList, getAvailableEligibleSeats, 
     currentStaff, waitingList, removeFromWaitingList, updateWaitingListStatus, hasPermission, updateStudentDetails,
-    lockedStaffId, lockedBranchId, lockedBranchIds, getMatchingPlans, todayStr, readOnly: isReadOnly, updatePaymentProofs, canManagePaymentProofs
+    lockedStaffId, lockedBranchId, lockedBranchIds, getMatchingPlans, todayStr, readOnly: isReadOnly, updatePaymentProofs, canManagePaymentProofs, syncNow
   } = useLibrary();
   const { user, subscriptionAccess } = useAuth() || {};
   const enquiryWaiting = useWaitingEnquiryCount(isLibraryLocked(subscriptionAccess, user));
@@ -400,6 +400,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const [extendReason, setExtendReason] = useState('Payment extension granted');
   const [isEditStudentModalOpen, setIsEditStudentModalOpen] = useState(false);
   // Issue #1: Back closes the top modal first.
+  useEffect(() => { if (isRenewModalOpen || isBulkRenewModalOpen) syncNow?.(); }, [isRenewModalOpen, isBulkRenewModalOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   useHistoryLayer(isRenewModalOpen, setIsRenewModalOpen);
   useHistoryLayer(isSeatModalOpen, setIsSeatModalOpen);
   useHistoryLayer(isExtendModalOpen, setIsExtendModalOpen);

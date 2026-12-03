@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
+import { collectionVersion, collectionVersions, readSaveGuard, RECORD_COLLECTIONS } from './syncGuard.js';
 import { COLLECTIONS, models, Settings, StudentDocument, Library, User, keyOf, clean, isPlatformRole } from './models.js';
 import { signToken, requireAuth, requireRole, tenantScope } from './auth.js';
 import { createLibrary, createUser, computeMetrics, hashPassword, validatePassword } from './services.js';
@@ -520,6 +521,9 @@ tenant.get('/state', wrap(async (req, res) => {
   const out = {};
   const ctx = await staffContext(req);
   const allow = (moduleName, action) => ctx.unrestricted || staffAllows(ctx.permissions, ctx.role, moduleName, action);
+  // Versions are read BEFORE the rows: a write in between only makes the version look older (a harmless extra reload), never newer.
+  const shown = Object.keys(COLLECTIONS).filter(c => !(c === 'payments' && !allow('payments', 'view')) && !(c === 'expenses' && !allow('expenses', 'view')));
+  out.versions = await collectionVersions(req.tenantId, shown);
   await Promise.all(Object.keys(COLLECTIONS).map(async col => {
     if (col === 'payments' && !allow('payments', 'view')) return;
     if (col === 'expenses' && !allow('expenses', 'view')) return;
@@ -535,6 +539,17 @@ tenant.get('/state', wrap(async (req, res) => {
   out.libraryId = req.tenantId; // public API shape: tenant id is still exposed as libraryId
   out.readOnly = req.readOnly;
   res.json(out);
+}));
+
+// Light change check: clients poll this and only reload the full state when a version moved.
+tenant.get('/sync-version', wrap(async (req, res) => {
+  const cols = String(req.query.cols || '').split(',').map(c => c.trim()).filter(c => COLLECTIONS[c]);
+  const ctx = await staffContext(req);
+  const allow = (moduleName, action) => ctx.unrestricted || staffAllows(ctx.permissions, ctx.role, moduleName, action);
+  const wanted = (cols.length ? cols : Object.keys(COLLECTIONS))
+    .filter(c => !(c === 'payments' && !allow('payments', 'view')) && !(c === 'expenses' && !allow('expenses', 'view')));
+  res.set('Cache-Control', 'no-store');
+  res.json({ versions: await collectionVersions(req.tenantId, wanted) });
 }));
 
 tenant.get('/dashboard', wrap(async (req, res) => {
@@ -682,6 +697,7 @@ tenant.post('/:col', colParam, wrap(async (req, res) => {
   const run = () => createOne(req, res);
   if (req.params.col === 'seats') return withResourceLock(req.tenantId, '__plan_desks__', run);
   if (req.params.col === 'students') return withResourceLock(req.tenantId, '__plan_students__', run);
+  if (RECORD_COLLECTIONS.has(req.params.col)) return withResourceLock(req.tenantId, `__sync_${req.params.col}__`, run);
   return run();
 }));
 
@@ -805,6 +821,23 @@ tenant.put('/:col', colParam, wrap(async (req, res) => {
 async function replaceCollection(req, res) {
   if (!Array.isArray(req.body)) return res.status(400).json({ error: 'Body must be an array' });
   const col = req.params.col;
+  // Stale-save guard. A client that sends X-Base-Version must still match the server's data.
+  // Without it (old cached client) nothing is deleted from record collections.
+  const saveGuard = readSaveGuard(req);
+  if (saveGuard.baseVersion) {
+    const current = await collectionVersion(req.tenantId, col);
+    if (current !== saveGuard.baseVersion) {
+      return res.status(409).json({
+        error: 'Another user changed this data. Reloading the latest before saving.',
+        code: 'STALE_COLLECTION', collection: col, version: current,
+      });
+    }
+  }
+  const incomingKeys = new Set(req.body.map(b => keyOf(col, stripMeta(b))).filter(Boolean).map(String));
+  // Keys this save is allowed to delete (record collections: only the ones named explicitly).
+  const explicitDeletes = new Set([...saveGuard.deletedKeys].filter(k => !incomingKeys.has(k)));
+  const missingMayDelete = !RECORD_COLLECTIONS.has(col);
+  const mayDelete = (k) => (missingMayDelete ? !incomingKeys.has(String(k)) : explicitDeletes.has(String(k)));
   // A locked library can still PUT config collections. Never let an empty local cache wipe saved rows.
   if (req.body.length === 0 && req.user?.role !== 'superadmin') {
     const lib = await refreshSubscriptionStatus(req.tenantId);
@@ -822,7 +855,7 @@ async function replaceCollection(req, res) {
   if (col === 'payments' || col === 'expenses') {
     const prevMoney = await req.Model.find({ tenantId: req.tenantId }).lean();
     const incomingMoney = req.body.map(stripMeta).map(b => ({ ...b, _key: keyOf(col, b) }));
-    await assertMoneySync(req, col === 'payments' ? 'payments' : 'expenses', prevMoney, incomingMoney);
+    await assertMoneySync(req, col === 'payments' ? 'payments' : 'expenses', prevMoney.filter(d => incomingKeys.has(String(d._key)) || mayDelete(d._key)), incomingMoney);
   }
   let bodyRows = req.body;
   if (col === 'staffMembers') bodyRows = await prepareStaffWrite(req, req.body.map(stripMeta));
@@ -865,12 +898,13 @@ async function replaceCollection(req, res) {
       }
     }
     const prevActive = prevDocs.filter(s => countsTowardStudentLimit(s, { settings: billing })).length;
-    const nextActive = incoming.filter(s => countsTowardStudentLimit(s, { settings: billing })).length;
+    const kept = prevDocs.filter(d => !incomingKeys.has(String(d._key)) && !mayDelete(d._key));
+    const nextActive = incoming.filter(s => countsTowardStudentLimit(s, { settings: billing })).length
+      + kept.filter(s => countsTowardStudentLimit(s, { settings: billing })).length;
     await checkCapacity(req.tenantId, nextActive, prevActive);
     await reconcileStudents(req.tenantId, incoming, { actor: req.user.email, previous });
     req.studentDiff = { previous, incoming };
-    const keep = new Set(incoming.map(b => keyOf(col, b)));
-    await releaseForStudents(req.tenantId, prevDocs.map(d => d._key).filter(k => !keep.has(k)));
+    await releaseForStudents(req.tenantId, prevDocs.map(d => d._key).filter(k => mayDelete(k)));
   }
   const seen = new Set();
   const ops = [];
@@ -909,15 +943,17 @@ async function replaceCollection(req, res) {
       await audit(req, 'payment.proof_updated', { target: item.target, detail: { before: item.before, after: item.after } });
     }
   }
-  const del = await req.Model.deleteMany({ tenantId: req.tenantId, _key: { $nin: [...seen] } });
+  const del = missingMayDelete
+    ? await req.Model.deleteMany({ tenantId: req.tenantId, _key: { $nin: [...seen] } })
+    : (explicitDeletes.size ? await req.Model.deleteMany({ tenantId: req.tenantId, _key: { $in: [...explicitDeletes] } }) : { deletedCount: 0 });
   if (req.studentDiff) await recordStudentDiff(req.tenantId, req.studentDiff.previous, req.studentDiff.incoming, req.user.email);
   if (newPayments?.length) await sendReceiptsAfterSave(req.tenantId, newPayments);
   if (req.studentDiff) {
     const added = [...new Set(req.studentDiff.incoming.map(b => keyOf(col, b)))].filter(k => !req.studentDiff.previous.has(String(k)));
     if (added.length) await sendReceiptsAfterSave(req.tenantId, null, added);
   }
-  if (prevArchived) await recordArchiveDiff(req, prevArchived, req.body.map(stripMeta).filter(b => keyOf(col, b)));
-  res.json({ ok: true, upserted: ops.length, deleted: del.deletedCount });
+  if (prevArchived) await recordArchiveDiff(req, prevArchived.filter(d => incomingKeys.has(String(d._key)) || mayDelete(d._key)), req.body.map(stripMeta).filter(b => keyOf(col, b)));
+  res.json({ ok: true, upserted: ops.length, deleted: del.deletedCount, version: await collectionVersion(req.tenantId, col) });
 }
 
 // WhatsApp (Evolution API) is proxied server-side; mounted before the generic /:col routes
