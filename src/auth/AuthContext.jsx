@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { api, getToken, setToken, setTenantContext, onUnauthorized } from '../utils/api';
 import { readInviteToken } from '../utils/inviteToken';
 import { setCacheScope, clearCacheScope } from '../utils/tenantCache';
+import { clearStoredPages } from '../utils/pagePersistence';
 
 const AuthContext = createContext(null);
 
@@ -56,6 +57,7 @@ export function AuthProvider({ children }) {
     api.logout();
     setTenantContext({});
     clearCacheScope();
+    clearStoredPages();
     setSession(null);
     setStatus('anonymous');
   }, []);

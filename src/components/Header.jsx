@@ -90,6 +90,15 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
     window.dispatchEvent(new CustomEvent('libos:navigate', { detail: { tab: 'profile', screen: 'home' } }));
   };
 
+  const selectTab = (id) => {
+    setDrawerOpen(false);
+    if (id === 'whatsapp' && activeTab === 'whatsapp') {
+      window.dispatchEvent(new CustomEvent('libos:reselect-tab', { detail: { tab: 'whatsapp' } }));
+      return;
+    }
+    setActiveTab(id);
+  };
+
   // Mobile: hamburger drawer (all tabs + switchers) and a bottom tab bar for primary tabs
   const [drawerOpen, setDrawerOpen] = useState(false);
   useEffect(() => { setDrawerOpen(false); }, [activeTab]);
@@ -260,7 +269,7 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
             <button
               key={t.id}
               id={`nav-tab-${t.id}`}
-              onClick={() => { setDrawerOpen(false); setActiveTab(t.id); }}
+              onClick={() => selectTab(t.id)}
               style={{
                 position: 'relative',
                 display: 'flex',
@@ -354,7 +363,7 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
         {primaryMobileTabs.map(t => {
           const Icon = t.icon;
           return (
-            <button key={t.id} id={`bottom-tab-${t.id}`} className={activeTab === t.id ? 'active' : ''} onClick={() => setActiveTab(t.id)} style={{ position: 'relative' }}>
+            <button key={t.id} id={`bottom-tab-${t.id}`} className={activeTab === t.id ? 'active' : ''} onClick={() => selectTab(t.id)} style={{ position: 'relative' }}>
               <Icon size={20} />
               {t.id === 'students' && enquiryBadge && (
                 <span aria-label={`${enquiryBadge} waiting enquiries`} style={{ position: 'absolute', top: 2, right: 8, minWidth: 16, height: 16, padding: '0 4px', borderRadius: 999, background: '#dc2626', color: '#fff', fontSize: 9, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{enquiryBadge}</span>

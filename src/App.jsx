@@ -18,6 +18,17 @@ import { MySubscriptionModal } from './auth/MySubscriptionModal';
 import { MyProfileModal } from './auth/MyProfileModal';
 import { MySoftwarePlanModal } from './auth/MySoftwarePlanModal';
 import { initHistory, navTab, TAB_FROM_HASH, leaveNested } from './utils/appHistory';
+import {
+  readStoredPages,
+  writeStoredPage,
+  writeStoredDrill,
+  clearStoredDrill,
+  resolveLibraryStartPage,
+  resolveSuperAdminWorkspace,
+  isLibraryTabPermitted,
+  toWorkspaceDrill,
+  LIBRARY_TABS,
+} from './utils/pagePersistence';
 import { useHistoryLayer } from './utils/useBackClose';
 import { NotificationsCenter } from './components/NotificationsCenter';
 import { PreviousStudentRecords } from './components/PreviousStudentRecords';
@@ -37,7 +48,7 @@ import { WhatsAppBanner } from './components/WhatsAppBanner';
 import { LibraryOsProfile } from './components/profile/LibraryOsProfile';
 import { LockScreen, LockedDashboard } from './components/profile/LockScreen';
 import { isLibraryLocked, isSectionAllowedWhenLocked } from './utils/subscriptionLock';
-import { resetPageScroll } from './utils/resetPageScroll';
+import { resetPageScroll, scrollPageToTop } from './utils/resetPageScroll';
 
 function hashHasTicket() {
   try {
@@ -60,22 +71,38 @@ const pageVariants = {
   exit: { opacity: 0 }
 };
 
+
+function readLibraryStartPage() {
+  return resolveLibraryStartPage({
+    hashTab: TAB_FROM_HASH(),
+    hashHasTicket: hashHasTicket(),
+    stored: readStoredPages().library,
+  });
+}
+
+function readRestoredSaDrill() {
+  const pages = readStoredPages();
+  const historyScope = (typeof window !== 'undefined' && window.history?.state?.libos)
+    ? window.history.state.scope
+    : null;
+  const decided = resolveSuperAdminWorkspace({
+    hashTab: TAB_FROM_HASH(),
+    historyScope,
+    drill: pages.drill,
+  });
+  return decided.workspace === 'library' ? toWorkspaceDrill(decided.drill) : null;
+}
+
 export const AppContent = ({ onLeaveLibrary = null } = {}) => {
   const { settings, hasPermission, currentStaff } = useLibrary();
   const { user, subscriptionAccess, refreshSession } = useAuth();
   const locked = isLibraryLocked(subscriptionAccess, user);
   const canRenew = user?.role === 'client_admin' || user?.role === 'superadmin';
-  const KNOWN_TABS = ['dashboard', 'students', 'seats', 'payments', 'expenses', 'reports', 'settings', 'whatsapp', 'archives', 'notifications', 'support', 'profile'];
-  const [activeTab, setActiveTab] = useState(() => {
-    const t = TAB_FROM_HASH();
-    if (t === 'support' || hashHasTicket()) return 'profile';
-    return KNOWN_TABS.includes(t) ? t : 'dashboard';
-  });
-  const [profileScreen, setProfileScreen] = useState(() => {
-    const t = TAB_FROM_HASH();
-    return (t === 'support' || hashHasTicket()) ? 'contact' : 'home';
-  });
-  const [whatsappPage, setWhatsappPage] = useState('messages');
+  const KNOWN_TABS = LIBRARY_TABS;
+  const [startPage] = useState(readLibraryStartPage);
+  const [activeTab, setActiveTab] = useState(startPage.tab);
+  const [profileScreen, setProfileScreen] = useState(startPage.payload?.screen || 'home');
+  const [whatsappPage, setWhatsappPage] = useState(startPage.payload?.page || 'messages');
   // Issue #1: browser Back/Forward move between screens. Old #/support links open Contact Us.
   const leaveLibRef = React.useRef(onLeaveLibrary);
   leaveLibRef.current = onLeaveLibrary;
@@ -98,6 +125,7 @@ export const AppContent = ({ onLeaveLibrary = null } = {}) => {
       ? { screen: profileScreen }
       : (activeTab === 'whatsapp' ? { page: whatsappPage } : undefined);
     navTab(activeTab, payload);
+    writeStoredPage('library', activeTab, payload);
   }, [activeTab, profileScreen, whatsappPage]);
   React.useEffect(() => {
     if (activeTab !== 'support') return;
@@ -119,6 +147,19 @@ export const AppContent = ({ onLeaveLibrary = null } = {}) => {
     return () => window.removeEventListener('libos:back-at-start', onStart);
   }, [onLeaveLibrary]);
   const canManageWhatsapp = !currentStaff || currentStaff.role === 'Admin' || currentStaff.role === 'Manager' || hasPermission('settings', 'manage') || hasPermission('settings', 'edit');
+  React.useEffect(() => {
+    if (isLibraryTabPermitted(activeTab, { hasPermission, canManageWhatsapp, locked })) return;
+    setActiveTab('dashboard');
+  }, [activeTab, hasPermission, canManageWhatsapp, locked]);
+  React.useEffect(() => {
+    const onReselect = (e) => {
+      if (e.detail?.tab !== 'whatsapp') return;
+      if (whatsappPage !== 'messages') setWhatsappPage('messages');
+      scrollPageToTop({ behavior: 'smooth' });
+    };
+    window.addEventListener('libos:reselect-tab', onReselect);
+    return () => window.removeEventListener('libos:reselect-tab', onReselect);
+  }, [whatsappPage]);
   // Deep links from anywhere (banner Reconnect, Settings shortcuts): navigateTo(tab, sub)
   React.useEffect(() => {
     const onNav = (e) => {
@@ -446,7 +487,19 @@ const LibraryWorkspace = ({ libraryId, libraryName, readOnly = false, lockedStaf
 
 const RoleRouter = () => {
   const { status, user, library } = useAuth();
-  const [drill, setDrill] = useState(null); // super admin: { library, readOnly }
+  const [drill, setDrill] = useState(readRestoredSaDrill); // super admin / partner: { library, readOnly }
+  React.useEffect(() => {
+    if (user?.role !== 'superadmin' && user?.role !== 'partner' && user?.role !== 'agent') return;
+    if (drill?.library?.libraryId) {
+      writeStoredDrill({
+        libraryId: drill.library.libraryId,
+        name: drill.library.name,
+        readOnly: !!drill.readOnly,
+      });
+    } else {
+      clearStoredDrill();
+    }
+  }, [drill, user?.role]);
 
   // Older builds stored this when someone chose local mode. Do not honour it:
   // login and the connecting screen no longer offer that path.
