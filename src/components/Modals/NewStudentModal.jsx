@@ -19,6 +19,7 @@ import { uploadAttachmentFile, makeAttachmentKey } from '../../utils/attachmentU
 import { PaymentProofFields } from '../PaymentProofFields';
 import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../../utils/paymentProof';
 import { allDocumentFiles, addFilesToDocuments, removeDocumentFile, visibleDocumentTypes } from '../../utils/studentDocuments';
+import { linkAdmissionDocuments } from '../../utils/linkDocuments';
 
 const formatFileSize = (bytes) => {
   const size = Number(bytes);
@@ -37,7 +38,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const { 
     settings, branches, sections, plans, shifts, seatTypes, addStudent, students, archivedStudents, 
     todayStr, getAvailableEligibleSeats, canAdmitStudent, addToWaitingList, getMatchingPlans, getUnsyncedShifts, getUnsyncedPlans,
-    currentStaff, lockedStaffId, syncNow
+    currentStaff, lockedStaffId, syncNow, waitForStudentSaved
   } = useLibrary();
   // Opening the admission form pulls the latest students/seats from the server first.
   useEffect(() => { if (isOpen) syncNow?.(); }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -599,8 +600,6 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
 
     const res = await addStudent(studentData);
     if (res && res.student) {
-      // Claim the already-uploaded files for this student so a student-scoped fetch can verify ownership.
-      await Promise.all(docFiles.map((f) => api.updateDocumentMeta(f.storageKey, { studentId: res.student.id }).catch(() => {})));
       if (waitlistPayload?.enquiryId && onAdmitted) {
         try {
           await onAdmitted(waitlistPayload.enquiryId);
@@ -609,6 +608,39 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
         }
       }
       toast.success('Student admission completed successfully!');
+      // Link docs after the student reaches the server; do not block receipt/close UX.
+      if (docFiles.length) {
+        const studentId = res.student.id;
+        const runLink = (files) => {
+          void linkAdmissionDocuments({
+            files,
+            studentId,
+            waitForSaved: waitForStudentSaved,
+            update: api.updateDocumentMeta,
+          }).then(({ failed }) => {
+            if (!failed.length) return;
+            const n = failed.length;
+            toast.custom((t) => (
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, background: '#fff', border: '1px solid #fde68a', borderRadius: 8, padding: '12px 16px', boxShadow: '0 4px 12px rgba(0,0,0,.15)', fontSize: 14, color: '#1e293b', maxWidth: 420 }}>
+                <span style={{ flex: 1 }}>
+                  Admission saved, but {n} document(s) could not be attached to the student. Tap Retry or re-attach from the student's Documents tab.
+                </span>
+                <button
+                  type="button"
+                  style={{ flexShrink: 0, fontWeight: 600, color: '#b45309', textDecoration: 'underline', background: 'none', border: 'none', cursor: 'pointer' }}
+                  onClick={() => {
+                    toast.dismiss(t.id);
+                    runLink(failed);
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            ), { duration: 10000 });
+          });
+        };
+        runLink(docFiles);
+      }
       if (onPrintReceipt && res.receipt) {
         onPrintReceipt(res.receipt);
       }
