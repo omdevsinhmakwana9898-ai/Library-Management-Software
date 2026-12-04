@@ -58,6 +58,10 @@ export function AuthProvider({ children }) {
     setTenantContext({});
     clearCacheScope();
     clearStoredPages();
+    // The URL hash names the last page too; drop it so the next sign-in starts on the dashboard.
+    try {
+      if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    } catch { /* non-browser */ }
     setSession(null);
     setStatus('anonymous');
   }, []);

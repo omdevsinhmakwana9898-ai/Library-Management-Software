@@ -26,8 +26,7 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
   useHistoryLayer(isExcelViewOpen, setIsExcelViewOpen);
   useHistoryLayer(isRestoreModalOpen, setIsRestoreModalOpen);
   useTabReselect('archives', () => {
-    if (isRestoreModalOpen) { setIsRestoreModalOpen(false); return true; }
-    if (isExcelViewOpen) { setIsExcelViewOpen(false); return true; }
+    if (isRestoreModalOpen || isExcelViewOpen) return true; // leave open
     if (selectedStudent) { setSelectedStudent(null); return true; }
     return false;
   });

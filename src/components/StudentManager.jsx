@@ -413,25 +413,10 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   useHistoryLayer(isShiftModalOpen, setIsShiftModalOpen);
   useHistoryLayer(isExcelViewOpen, setIsExcelViewOpen);
   useTabReselect('students', () => {
-    if (selectedStudent) return false;
-    if (isShiftModalOpen || isExcelViewOpen || isBulkModalOpen || isBulkRenewModalOpen || isRenewModalOpen || isSeatModalOpen || isExtendModalOpen || isEditStudentModalOpen || previewDoc || photoLightbox || waTargets) {
-      setIsShiftModalOpen(false);
-      setIsExcelViewOpen(false);
-      setIsBulkModalOpen(false);
-      setIsBulkRenewModalOpen(false);
-      setIsRenewModalOpen(false);
-      setIsSeatModalOpen(false);
-      setIsExtendModalOpen(false);
-      setIsEditStudentModalOpen(false);
-      setPreviewDoc(null);
-      setPhotoLightbox(null);
-      setWaTargets(null);
-      return true;
-    }
-    if (viewMode !== 'active') {
-      setViewMode('active');
-      return true;
-    }
+    // Forms and send windows may hold typed input: leave them open and swallow the tap.
+    if (isShiftModalOpen || isBulkModalOpen || isBulkRenewModalOpen || isRenewModalOpen || isSeatModalOpen || isExtendModalOpen || isEditStudentModalOpen || waTargets || previewDoc || photoLightbox || isExcelViewOpen) return true;
+    if (selectedStudent) return false; // App closes the read-only detail
+    if (viewMode !== 'active') { setViewMode('active'); return true; }
     return false;
   });
 

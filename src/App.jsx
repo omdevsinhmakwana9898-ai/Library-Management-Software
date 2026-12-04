@@ -181,33 +181,25 @@ export const AppContent = ({ onLeaveLibrary = null } = {}) => {
   useHistoryLayer(isSetupWizardOpen, setIsSetupWizardOpen);
 
   React.useEffect(() => {
+    // Re-tapping the current module's nav icon: close a read-only detail or sub-view first,
+    // then scroll to the top. Forms that may hold typed input (admission, setup wizard) are
+    // never closed from here, so nothing is lost; the tap just does nothing while one is open.
     const onReselect = (e) => {
       const tab = e.detail?.tab;
       if (!tab || tab !== activeTab) return;
-      let closed = !!e.detail?.closed;
-      if (!closed && tab === 'students') {
-        if (isNewStudentModalOpen) { setIsNewStudentModalOpen(false); closed = true; }
-        else if (activeReceiptToPrint) { setActiveReceiptToPrint(null); closed = true; }
-        else if (selectedStudent || renewActionStudent || relocateActionStudent) {
-          setSelectedStudent(null);
-          setRenewActionStudent(null);
-          setRelocateActionStudent(null);
-          closed = true;
-        }
-      } else if (!closed && tab === 'dashboard' && isSetupWizardOpen) {
-        setIsSetupWizardOpen(false);
-        closed = true;
-      } else if (!closed && tab === 'whatsapp' && whatsappPage !== 'messages') {
-        setWhatsappPage('messages');
-        closed = true;
-      } else if (!closed && tab === 'profile' && profileScreen !== 'home') {
-        setProfileScreen('home');
-        closed = true;
-      }
-      if (closed) {
-        if (e.detail) e.detail.closed = true;
+      if (e.detail?.closed) return;
+      const consume = () => { if (e.detail) e.detail.closed = true; };
+      if (isNewStudentModalOpen || isSetupWizardOpen) { consume(); return; }
+      if (activeReceiptToPrint) { setActiveReceiptToPrint(null); consume(); return; }
+      if (tab === 'students' && (selectedStudent || renewActionStudent || relocateActionStudent)) {
+        setSelectedStudent(null);
+        setRenewActionStudent(null);
+        setRelocateActionStudent(null);
+        consume();
         return;
       }
+      if (tab === 'whatsapp' && whatsappPage !== 'messages') { setWhatsappPage('messages'); consume(); return; }
+      if (tab === 'profile' && profileScreen !== 'home') { setProfileScreen('home'); consume(); return; }
       scrollPageToTop({ behavior: 'smooth' });
     };
     window.addEventListener('libos:reselect-tab', onReselect);

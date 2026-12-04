@@ -156,7 +156,7 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
   useHistoryLayer(photoPreview, setPhotoPreview);
   useHistoryLayer(isAddSeatsModalOpen, setIsAddSeatsModalOpen);
   useTabReselect('seats', () => {
-    if (isAddSeatsModalOpen) { setIsAddSeatsModalOpen(false); return true; }
+    if (isAddSeatsModalOpen) return true; // form: leave open
     if (photoPreview) { setPhotoPreview(null); return true; }
     if (selectedDesk) { setSelectedDesk(null); return true; }
     return false;

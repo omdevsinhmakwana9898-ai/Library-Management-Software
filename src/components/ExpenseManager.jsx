@@ -51,7 +51,8 @@ export const ExpenseManager = () => {
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
   useTabReselect('expenses', () => {
     if (!isAddExpenseModalOpen) return false;
-    setIsAddExpenseModalOpen(false);
+    // Keep a half-filled form; only an empty one is closed.
+    if (!amount && !notes) setIsAddExpenseModalOpen(false);
     return true;
   });
   const [expenseType, setExpenseType] = useState('one_time');

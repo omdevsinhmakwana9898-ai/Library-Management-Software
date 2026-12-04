@@ -293,23 +293,11 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const [targetPermStaffId, setTargetPermStaffId] = useState(null);
   const [tempPermissions, setTempPermissions] = useState({});
   useTabReselect('settings', () => {
-    if (isPlanModalOpen || isShiftModalOpen || isSectionModalOpen || isSeatTypeModalOpen || isBranchModalOpen || isResetModalOpen || isStaffModalOpen || isPermMatrixModalOpen || isSetupWizardOpen) {
-      setIsPlanModalOpen(false);
-      setIsShiftModalOpen(false);
-      setIsSectionModalOpen(false);
-      setIsSeatTypeModalOpen(false);
-      setIsBranchModalOpen(false);
-      setIsResetModalOpen(false);
-      setIsStaffModalOpen(false);
-      setIsPermMatrixModalOpen(false);
-      setIsSetupWizardOpen(false);
-      return true;
-    }
-    const home = showBranchPicker ? 'branches' : 'modules';
-    if (viewLevel !== home && settingsView !== home) {
-      setViewLevel(home);
-      return true;
-    }
+    // Setting forms and dialogs stay open; only go back from a module screen to the list.
+    if (isPlanModalOpen || isShiftModalOpen || isSectionModalOpen || isSeatTypeModalOpen || isBranchModalOpen || isResetModalOpen || isStaffModalOpen || isPermMatrixModalOpen || isSetupWizardOpen) return true;
+    // One step back, like the on-screen Back: module screen -> module list -> branch list.
+    if (settingsView === 'module-view') { setViewLevel('modules'); return true; }
+    if (settingsView === 'modules' && showBranchPicker) { setViewLevel('branches'); return true; }
     return false;
   });
 
