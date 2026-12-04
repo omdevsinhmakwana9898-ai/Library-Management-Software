@@ -35,6 +35,7 @@ import { getPlanBasePrice, getPlanDefaultDuration, planPricingUnit, durationUnit
 import { isVoidedPayment } from '../utils/paymentVoid';
 import { paymentRowCanOpenReceipt } from '../utils/receipt';
 import { api } from '../utils/api';
+import { clearDeepLinkHash } from '../utils/deepLink';
 import { useWhatsappStatus, isDisconnected } from '../utils/whatsappStatus';
 import { clientCanEditAmount } from '../utils/amountPermission';
 import { cycleConfig, effectiveCycleConfig, cycleFor, addDays, bridgeCharge, alignedRenewalQuote, durationWithAddonQuote, customDatesQuote, formatPriceBreakdown, upgradeCharge } from '../utils/billingCycle';
@@ -352,7 +353,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
       const id = new URLSearchParams((window.location.hash || '').replace(/^#/, '')).get('student');
       if (!id) return;
       const st = students.find(x => String(x.id) === id);
-      if (st) { setSelectedStudent(st); history.replaceState(null, '', window.location.pathname + window.location.search); }
+      if (st) { setSelectedStudent(st); clearDeepLinkHash('students'); }
     };
     openFromHash();
     window.addEventListener('hashchange', openFromHash);
