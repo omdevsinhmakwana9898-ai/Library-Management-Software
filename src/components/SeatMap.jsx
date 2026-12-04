@@ -566,7 +566,7 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
                   type="button"
                   onClick={() => setSelectedShiftId(shift.id)}
                   style={{
-                    position: 'relative', padding: '6px 14px', borderRadius: '6px', border: 'none', background: 'transparent',
+                    position: 'relative', isolation: 'isolate', padding: '6px 14px', borderRadius: '6px', border: 'none', background: 'transparent',
                     color: selectedShiftId === shift.id ? '#fff' : 'var(--text-secondary)',
                     fontWeight: 600, fontSize: '13px', cursor: 'pointer', outline: 'none'
                   }}
