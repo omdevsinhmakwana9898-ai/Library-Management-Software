@@ -1743,6 +1743,11 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
     return true;
   };
 
+  const waitForStudentSaved = (studentId, opts) => {
+    if (!syncRef.current?.isEnabled()) return Promise.resolve(true);
+    return syncRef.current.waitForRecord('students', studentId, opts);
+  };
+
   const addStudent = async (studentData) => {
     if (!hasPermission('students', 'create')) {
       toast.error('Permission Denied: You do not have permission to add students.');
@@ -3092,6 +3097,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       copyFromBranch,
       // Actions
       addStudent,
+      waitForStudentSaved,
       updateStudentDetails,
       addBulkStudents,
       renewSubscription,
