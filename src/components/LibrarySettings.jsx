@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTabReselect } from '../utils/useTabReselect';
 import { useLibrary } from '../context/LibraryContext';
 import { 
   Settings, ShieldCheck, Building2, Download, Upload, RefreshCw, 
@@ -291,6 +292,26 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const [isPermMatrixModalOpen, setIsPermMatrixModalOpen] = useState(false);
   const [targetPermStaffId, setTargetPermStaffId] = useState(null);
   const [tempPermissions, setTempPermissions] = useState({});
+  useTabReselect('settings', () => {
+    if (isPlanModalOpen || isShiftModalOpen || isSectionModalOpen || isSeatTypeModalOpen || isBranchModalOpen || isResetModalOpen || isStaffModalOpen || isPermMatrixModalOpen || isSetupWizardOpen) {
+      setIsPlanModalOpen(false);
+      setIsShiftModalOpen(false);
+      setIsSectionModalOpen(false);
+      setIsSeatTypeModalOpen(false);
+      setIsBranchModalOpen(false);
+      setIsResetModalOpen(false);
+      setIsStaffModalOpen(false);
+      setIsPermMatrixModalOpen(false);
+      setIsSetupWizardOpen(false);
+      return true;
+    }
+    const home = showBranchPicker ? 'branches' : 'modules';
+    if (viewLevel !== home && settingsView !== home) {
+      setViewLevel(home);
+      return true;
+    }
+    return false;
+  });
 
   const unsyncedShifts = getUnsyncedShifts();
   const unsyncedPlans = getUnsyncedPlans();

@@ -151,15 +151,6 @@ export const AppContent = ({ onLeaveLibrary = null } = {}) => {
     if (isLibraryTabPermitted(activeTab, { hasPermission, canManageWhatsapp, locked })) return;
     setActiveTab('dashboard');
   }, [activeTab, hasPermission, canManageWhatsapp, locked]);
-  React.useEffect(() => {
-    const onReselect = (e) => {
-      if (e.detail?.tab !== 'whatsapp') return;
-      if (whatsappPage !== 'messages') setWhatsappPage('messages');
-      scrollPageToTop({ behavior: 'smooth' });
-    };
-    window.addEventListener('libos:reselect-tab', onReselect);
-    return () => window.removeEventListener('libos:reselect-tab', onReselect);
-  }, [whatsappPage]);
   // Deep links from anywhere (banner Reconnect, Settings shortcuts): navigateTo(tab, sub)
   React.useEffect(() => {
     const onNav = (e) => {
@@ -188,6 +179,40 @@ export const AppContent = ({ onLeaveLibrary = null } = {}) => {
   const [isSetupWizardOpen, setIsSetupWizardOpen] = useState(false);
   const [isSetupWizardEditMode, setIsSetupWizardEditMode] = useState(false);
   useHistoryLayer(isSetupWizardOpen, setIsSetupWizardOpen);
+
+  React.useEffect(() => {
+    const onReselect = (e) => {
+      const tab = e.detail?.tab;
+      if (!tab || tab !== activeTab) return;
+      let closed = !!e.detail?.closed;
+      if (!closed && tab === 'students') {
+        if (isNewStudentModalOpen) { setIsNewStudentModalOpen(false); closed = true; }
+        else if (activeReceiptToPrint) { setActiveReceiptToPrint(null); closed = true; }
+        else if (selectedStudent || renewActionStudent || relocateActionStudent) {
+          setSelectedStudent(null);
+          setRenewActionStudent(null);
+          setRelocateActionStudent(null);
+          closed = true;
+        }
+      } else if (!closed && tab === 'dashboard' && isSetupWizardOpen) {
+        setIsSetupWizardOpen(false);
+        closed = true;
+      } else if (!closed && tab === 'whatsapp' && whatsappPage !== 'messages') {
+        setWhatsappPage('messages');
+        closed = true;
+      } else if (!closed && tab === 'profile' && profileScreen !== 'home') {
+        setProfileScreen('home');
+        closed = true;
+      }
+      if (closed) {
+        if (e.detail) e.detail.closed = true;
+        return;
+      }
+      scrollPageToTop({ behavior: 'smooth' });
+    };
+    window.addEventListener('libos:reselect-tab', onReselect);
+    return () => window.removeEventListener('libos:reselect-tab', onReselect);
+  }, [activeTab, isNewStudentModalOpen, activeReceiptToPrint, selectedStudent, renewActionStudent, relocateActionStudent, isSetupWizardOpen, whatsappPage, profileScreen]);
 
   const handlePrintReceipt = (receipt) => {
     setActiveReceiptToPrint(receipt);

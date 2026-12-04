@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useHistoryLayer } from '../utils/useBackClose';
+import { useTabReselect } from '../utils/useTabReselect';
 import { useLibrary } from '../context/LibraryContext';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -24,6 +25,12 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
   useHistoryLayer(selectedStudent, setSelectedStudent);
   useHistoryLayer(isExcelViewOpen, setIsExcelViewOpen);
   useHistoryLayer(isRestoreModalOpen, setIsRestoreModalOpen);
+  useTabReselect('archives', () => {
+    if (isRestoreModalOpen) { setIsRestoreModalOpen(false); return true; }
+    if (isExcelViewOpen) { setIsExcelViewOpen(false); return true; }
+    if (selectedStudent) { setSelectedStudent(null); return true; }
+    return false;
+  });
 
   const canonicalShifts = React.useMemo(() => {
     return getCanonicalShifts(shifts);

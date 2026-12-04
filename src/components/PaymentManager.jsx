@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useHistoryLayer } from '../utils/useBackClose';
+import { useTabReselect } from '../utils/useTabReselect';
 import { useLibrary } from '../context/LibraryContext';
 import { CreditCard, Printer, Search, DollarSign, Calendar, UserCheck, Filter, X } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -26,6 +27,11 @@ export const PaymentManager = ({ onPrintReceipt }) => {
   const [customEndDate, setCustomEndDate] = useState('');
   const [viewPayment, setViewPayment] = useState(null);
   useHistoryLayer(viewPayment, setViewPayment);
+  useTabReselect('payments', () => {
+    if (!viewPayment) return false;
+    setViewPayment(null);
+    return true;
+  });
 
   const uniqueStaff = useMemo(() => {
     return Array.from(new Set(payments.map(p => p.staffName).filter(Boolean)));

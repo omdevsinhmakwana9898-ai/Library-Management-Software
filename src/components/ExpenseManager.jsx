@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useHistoryLayer } from '../utils/useBackClose';
+import { useTabReselect } from '../utils/useTabReselect';
 import { useLibrary } from '../context/LibraryContext';
 import { Receipt, PlusCircle, X, RefreshCw, Pencil } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -48,6 +49,11 @@ export const ExpenseManager = () => {
   const [activeTab, setActiveTab] = useState('ledger');
 
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
+  useTabReselect('expenses', () => {
+    if (!isAddExpenseModalOpen) return false;
+    setIsAddExpenseModalOpen(false);
+    return true;
+  });
   const [expenseType, setExpenseType] = useState('one_time');
   const [category, setCategory] = useState('Rent');
   const [customCategory, setCustomCategory] = useState('');

@@ -87,13 +87,17 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
   const libraryName = settings?.name || library?.name || 'Library';
   const openProfile = () => {
     setDrawerOpen(false);
+    if (activeTab === 'profile') {
+      window.dispatchEvent(new CustomEvent('libos:reselect-tab', { detail: { tab: 'profile' } }));
+      return;
+    }
     window.dispatchEvent(new CustomEvent('libos:navigate', { detail: { tab: 'profile', screen: 'home' } }));
   };
 
   const selectTab = (id) => {
     setDrawerOpen(false);
-    if (id === 'whatsapp' && activeTab === 'whatsapp') {
-      window.dispatchEvent(new CustomEvent('libos:reselect-tab', { detail: { tab: 'whatsapp' } }));
+    if (id === activeTab) {
+      window.dispatchEvent(new CustomEvent('libos:reselect-tab', { detail: { tab: id } }));
       return;
     }
     setActiveTab(id);

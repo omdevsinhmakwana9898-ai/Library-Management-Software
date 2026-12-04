@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useHistoryLayer } from '../utils/useBackClose';
+import { useTabReselect } from '../utils/useTabReselect';
 import ReactDOM from 'react-dom';
 import { useLibrary } from '../context/LibraryContext';
 import { MoreVertical, Plus, Trash2, Settings, CheckCircle2, X, AlertCircle, Building2 } from 'lucide-react';
@@ -154,6 +155,12 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
   useHistoryLayer(selectedDesk, setSelectedDesk);
   useHistoryLayer(photoPreview, setPhotoPreview);
   useHistoryLayer(isAddSeatsModalOpen, setIsAddSeatsModalOpen);
+  useTabReselect('seats', () => {
+    if (isAddSeatsModalOpen) { setIsAddSeatsModalOpen(false); return true; }
+    if (photoPreview) { setPhotoPreview(null); return true; }
+    if (selectedDesk) { setSelectedDesk(null); return true; }
+    return false;
+  });
   const [targetAddBranchId, setTargetAddBranchId] = useState('');
   const [targetAddSectionId, setTargetAddSectionId] = useState('');
   const [targetAddSeatTypeId, setTargetAddSeatTypeId] = useState('');
