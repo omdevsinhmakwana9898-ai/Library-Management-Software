@@ -10,7 +10,8 @@ import { useAuth } from './AuthContext';
 import { PlatformInsightsOverview, LibraryAnalytics } from './LibraryInsights';
 import { LibraryDirectory } from './LibraryDirectory';
 import { LibraryDetails } from './LibraryDetails';
-import { initHistory, navTab } from '../utils/appHistory';
+import { initHistory, navTab, TAB_FROM_HASH } from '../utils/appHistory';
+import { readStoredPages, resolveSaStartPage, writeStoredPage } from '../utils/pagePersistence';
 import { useHistoryLayer } from '../utils/useBackClose';
 import { CollectionDetails, inrMinor } from './CollectionDetails';
 import { PartnersAdmin } from './PartnersAdmin';
@@ -101,18 +102,35 @@ function applySaScreen(tab, payload, { setView, viewRef, setInsightNav, setPlanD
   if (tab !== 'library-plans') setPlanDetailId(null);
 }
 
+
+function readInitialSaState() {
+  const start = resolveSaStartPage({
+    hashTab: TAB_FROM_HASH(),
+    stored: readStoredPages().sa,
+  });
+  const state = { view: 'business', insightNav: null, planDetailId: null };
+  applySaScreen(start.tab, start.payload, {
+    setView: (v) => { state.view = v; },
+    viewRef: { current: 'business' },
+    setInsightNav: (v) => { state.insightNav = v; },
+    setPlanDetailId: (v) => { state.planDetailId = v; },
+  });
+  return state;
+}
+
 export function SuperAdminDashboard({ onOpenLibrary }) {
   const { user, logout } = useAuth();
   const [libraries, setLibraries] = useState([]);
   const [summary, setSummary] = useState(null);
   const [business, setBusiness] = useState(null);
   const [collections, setCollections] = useState(null);
-  const [view, setView] = useState('business');
-  const viewRef = useRef('business');
+  const [saBoot] = useState(readInitialSaState);
+  const [view, setView] = useState(saBoot.view);
+  const viewRef = useRef(saBoot.view);
   const [collectionQuery, setCollectionQuery] = useState({ preset: 'this_month', q: '', kind: '', status: '', provider: '', from: '', to: '' });
   const collectionQueryRef = useRef(collectionQuery);
-  const [insightNav, setInsightNav] = useState(null);
-  const [planDetailId, setPlanDetailId] = useState(null);
+  const [insightNav, setInsightNav] = useState(saBoot.insightNav);
+  const [planDetailId, setPlanDetailId] = useState(saBoot.planDetailId);
   const [paymentsKey, setPaymentsKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({ name: '', adminEmail: '', adminName: '' });
@@ -136,7 +154,10 @@ export function SuperAdminDashboard({ onOpenLibrary }) {
     { scope: 'sa' },
   ), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    navTab(saScreen(view, insightNav, planDetailId), saPayload(view, insightNav, planDetailId));
+    const screen = saScreen(view, insightNav, planDetailId);
+    const payload = saPayload(view, insightNav, planDetailId);
+    navTab(screen, payload);
+    writeStoredPage('sa', screen, payload);
   }, [view, insightNav, planDetailId]);
 
   const nameOk = !!deleteFor && confirmNameMatches(deleteName, deleteFor.name);

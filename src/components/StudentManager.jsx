@@ -27,6 +27,7 @@ import { getDocumentBlob, deleteDocumentBlob, saveDocumentBlobNow } from '../uti
 import { uploadAttachmentFile, makeAttachmentKey, isPdfAttachment } from '../utils/attachmentUpload';
 import { addFilesToDocuments, removeDocumentFile, groupStudentDocuments, visibleDocumentTypes, otherDocumentAreaGroups, isOtherDocumentType } from '../utils/studentDocuments';
 import { useHistoryLayer } from '../utils/useBackClose';
+import { useTabReselect } from '../utils/useTabReselect';
 import { useStudentPhoto } from '../utils/useStudentPhoto';
 import { StudentPhotoThumb, StudentPhotoLightbox } from './StudentPhotoThumb';
 import { getCanonicalShifts, matchesShiftFilter, isShiftInPlan, resolveCanonicalShift, normalizeShiftName } from '../utils/shiftUtils';
@@ -411,6 +412,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   useHistoryLayer(photoLightbox, setPhotoLightbox);
   useHistoryLayer(isShiftModalOpen, setIsShiftModalOpen);
   useHistoryLayer(isExcelViewOpen, setIsExcelViewOpen);
+  useTabReselect('students', () => {
+    // Forms and send windows may hold typed input: leave them open and swallow the tap.
+    if (isShiftModalOpen || isBulkModalOpen || isBulkRenewModalOpen || isRenewModalOpen || isSeatModalOpen || isExtendModalOpen || isEditStudentModalOpen || waTargets || previewDoc || photoLightbox || isExcelViewOpen) return true;
+    if (selectedStudent) return false; // App closes the read-only detail
+    if (viewMode !== 'active') { setViewMode('active'); return true; }
+    return false;
+  });
 
   // Sync initial relocate values
   useEffect(() => {

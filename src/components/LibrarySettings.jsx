@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTabReselect } from '../utils/useTabReselect';
 import { useLibrary } from '../context/LibraryContext';
 import { 
   Settings, ShieldCheck, Building2, Download, Upload, RefreshCw, 
@@ -291,6 +292,14 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const [isPermMatrixModalOpen, setIsPermMatrixModalOpen] = useState(false);
   const [targetPermStaffId, setTargetPermStaffId] = useState(null);
   const [tempPermissions, setTempPermissions] = useState({});
+  useTabReselect('settings', () => {
+    // Setting forms and dialogs stay open; only go back from a module screen to the list.
+    if (isPlanModalOpen || isShiftModalOpen || isSectionModalOpen || isSeatTypeModalOpen || isBranchModalOpen || isResetModalOpen || isStaffModalOpen || isPermMatrixModalOpen || isSetupWizardOpen) return true;
+    // One step back, like the on-screen Back: module screen -> module list -> branch list.
+    if (settingsView === 'module-view') { setViewLevel('modules'); return true; }
+    if (settingsView === 'modules' && showBranchPicker) { setViewLevel('branches'); return true; }
+    return false;
+  });
 
   const unsyncedShifts = getUnsyncedShifts();
   const unsyncedPlans = getUnsyncedPlans();

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { api, getToken, setToken, setTenantContext, onUnauthorized } from '../utils/api';
 import { readInviteToken } from '../utils/inviteToken';
 import { setCacheScope, clearCacheScope } from '../utils/tenantCache';
+import { clearStoredPages } from '../utils/pagePersistence';
 
 const AuthContext = createContext(null);
 
@@ -56,6 +57,11 @@ export function AuthProvider({ children }) {
     api.logout();
     setTenantContext({});
     clearCacheScope();
+    clearStoredPages();
+    // The URL hash names the last page too; drop it so the next sign-in starts on the dashboard.
+    try {
+      if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    } catch { /* non-browser */ }
     setSession(null);
     setStatus('anonymous');
   }, []);
