@@ -1,6 +1,6 @@
 import { confirmNameMatches } from '../utils/confirmName';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { LogOut, Plus, RefreshCw, Shield, UserPlus } from 'lucide-react';
+import { ChevronUp, LogOut, Plus, RefreshCw, Shield, UserPlus } from 'lucide-react';
 import { AssistedPasswordReset } from './AssistedPasswordReset';
 import toast, { Toaster } from 'react-hot-toast';
 import { api } from '../utils/api';
@@ -61,6 +61,58 @@ const Bars = ({ rows, label, value, color = '#111827', fmt = (v) => v }) => {
   );
 };
 
+
+const BREAKDOWN_PREVIEW = 3;
+
+const LimitedBars = ({ rows, id, sort, title, subtitle, ...barProps }) => {
+  const [expanded, setExpanded] = useState(false);
+  const list = sort ? [...(rows || [])].sort(sort) : [...(rows || [])];
+  const visible = expanded ? list : list.slice(0, BREAKDOWN_PREVIEW);
+  const hidden = list.length - BREAKDOWN_PREVIEW;
+  const canCollapse = expanded && hidden > 0;
+  return (
+    <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ minWidth: 0, flex: '1 1 auto', overflowWrap: 'anywhere' }}>
+          <strong style={{ fontSize: 15 }}>{title}</strong>
+          <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>{subtitle}</p>
+        </div>
+        {canCollapse && (
+          <button
+            type="button"
+            id={id + '-collapse-top'}
+            aria-label="Show less"
+            title="Show less"
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => setExpanded(false)}
+            style={{ flexShrink: 0, width: 32, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, border: '1px solid #e5e7eb', background: '#f8fafc', color: '#334155', cursor: 'pointer', padding: 0 }}
+          >
+            <ChevronUp size={18} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <div id={id} style={{ minWidth: 0 }}>
+        <Bars rows={visible} {...barProps} />
+        {hidden > 0 && (
+          <button
+            type="button"
+            id={id + '-toggle'}
+            className="btn btn-secondary"
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => setExpanded(v => !v)}
+            style={{ marginTop: 12, width: '100%', justifyContent: 'center', fontSize: 13 }}
+          >
+            {expanded ? 'Show less' : 'Show more (' + hidden + ')'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const newestMonthFirst = (a, b) => String(b.month || '').localeCompare(String(a.month || ''));
 
 function saScreen(view, insightNav, planDetailId) {
   if (view === 'insights' && insightNav?.page === 'analytics') return 'insights-analytics';
@@ -381,21 +433,9 @@ export function SuperAdminDashboard({ onOpenLibrary }) {
             </p>
             {business && (
               <div id="sa-business-charts" style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
-                <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
-                  <strong style={{ fontSize: 15 }}>Popular Software Plans</strong>
-                  <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Libraries currently on each software plan.</p>
-                  <Bars rows={business.charts.popularPlans} label="name" value="libraries" color="#2563eb" />
-                </div>
-                <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
-                  <strong style={{ fontSize: 15 }}>Cities — Active Libraries</strong>
-                  <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Active libraries by registered city. Empty cities are Unknown.</p>
-                  <Bars rows={business.charts.cities} label="city" value="libraries" color="#7c3aed" />
-                </div>
-                <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
-                  <strong style={{ fontSize: 15 }}>Monthly Software Collections</strong>
-                  <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Verified gateway cash by month. The current month is marked.</p>
-                  <Bars rows={business.charts.monthlyCollections} label="month" value="collectedMinor" color="#0f766e" fmt={inrMinor} />
-                </div>
+                <LimitedBars id="sa-monthly-collections" title="Monthly Software Collections" subtitle="Verified gateway cash by month. The current month is marked." rows={business.charts.monthlyCollections} sort={newestMonthFirst} label="month" value="collectedMinor" color="#0f766e" fmt={inrMinor} />
+                <LimitedBars id="sa-popular-plans" title="Popular Software Plans" subtitle="Libraries currently on each software plan." rows={business.charts.popularPlans} label="name" value="libraries" color="#2563eb" />
+                <LimitedBars id="sa-cities" title="Cities — Active Libraries" subtitle="Active libraries by registered city. Empty cities are Unknown." rows={business.charts.cities} label="city" value="libraries" color="#7c3aed" />
               </div>
             )}
           </div>
