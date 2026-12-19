@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, RotateCcw, Save } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft, CheckCircle2, ChevronRight, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
 import { api } from '../utils/api';
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -214,6 +215,83 @@ export function ManualPaymentControl({ library, onDone }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Full-page Super Admin view opened from the "Limit & Manual Payment" button on
+ * Library Details. Covers the whole viewport; the confirmation dialog (z-index
+ * 1000) still renders above it.
+ */
+export function LimitPaymentPage({ library, onBack, onChanged }) {
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.scrollTo(0, 0);
+    return () => { document.body.style.overflow = prev; };
+  }, []);
+  const page = (
+    <div
+      id="sa-limit-payment-page"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Limit & Manual Payment"
+      style={{ position: 'fixed', inset: 0, zIndex: 900, background: '#f8fafc', overflowY: 'auto', overflowX: 'hidden', WebkitOverflowScrolling: 'touch' }}
+    >
+      <header style={{ position: 'sticky', top: 0, zIndex: 2, background: '#ffffff', borderBottom: '1px solid #e2e8f0', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onBack} style={{ minHeight: 40, flex: '0 0 auto' }} aria-label="Back to library details">
+          <ArrowLeft size={16} /> Back
+        </button>
+        <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+          <div style={{ fontSize: 16, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Limit &amp; Manual Payment</div>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{library.name}</div>
+        </div>
+      </header>
+      <div style={{ maxWidth: 760, margin: '0 auto', padding: '14px 12px 32px', display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, boxSizing: 'border-box' }}>
+        <section className="premium-card sa-record-section" style={{ minWidth: 0 }}>
+          <h3 className="sa-record-section-title">Student Limit</h3>
+          <div className="sa-record-facts">
+            <StudentLimitControl libraryId={library.libraryId} onChanged={onChanged} />
+          </div>
+        </section>
+        <section className="premium-card sa-record-section" style={{ minWidth: 0 }}>
+          <h3 className="sa-record-section-title">Manual Payment Confirmation / Activate Plan</h3>
+          <div className="sa-record-facts">
+            <ManualPaymentControl library={library} onDone={onChanged} />
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+  return createPortal(page, document.body);
+}
+
+/** Compact entry button shown on Library Details. */
+export function LimitPaymentEntry({ libraryId, onOpen }) {
+  const [view, setView] = useState(null);
+  useEffect(() => {
+    let cancel = false;
+    api.adminStudentLimit(libraryId).then(r => { if (!cancel) setView(r.studentLimit); }).catch(() => { if (!cancel) setView(null); });
+    return () => { cancel = true; };
+  }, [libraryId]);
+  const summary = view
+    ? (view.effective == null ? 'Unlimited students' : view.effective + ' students · ' + (view.source === 'override' ? 'custom' : 'plan default'))
+    : null;
+  return (
+    <div id="sa-limit-payment-entry" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+      <button
+        type="button"
+        className="btn btn-primary"
+        onClick={onOpen}
+        style={{ width: '100%', minHeight: 48, justifyContent: 'space-between', display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'normal', textAlign: 'left' }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}><SlidersHorizontal size={18} /> Limit &amp; Manual Payment</span>
+        <ChevronRight size={18} style={{ flex: '0 0 auto' }} />
+      </button>
+      <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+        {summary ? 'Current limit: ' + summary + '. ' : ''}Set a custom student limit, or confirm a manual payment and activate the plan.
+      </p>
     </div>
   );
 }
