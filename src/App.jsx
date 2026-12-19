@@ -418,6 +418,42 @@ export const AppContent = ({ onLeaveLibrary = null } = {}) => {
   );
 };
 
+const OPEN_RENEW_STORAGE_KEY = 'libos_open_renew';
+
+function readAndClearOpenRenewParam() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('open') !== 'renew') return false;
+    url.searchParams.delete('open');
+    const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(window.history.state, '', cleanUrl || '/');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function capturePendingRenewIntent() {
+  if (readAndClearOpenRenewParam()) {
+    try { sessionStorage.setItem(OPEN_RENEW_STORAGE_KEY, '1'); } catch { /* private mode */ }
+    return true;
+  }
+  return false;
+}
+
+function consumePendingRenewIntent() {
+  const fromUrl = readAndClearOpenRenewParam();
+  let fromStorage = false;
+  try {
+    if (sessionStorage.getItem(OPEN_RENEW_STORAGE_KEY) === '1') {
+      fromStorage = true;
+      sessionStorage.removeItem(OPEN_RENEW_STORAGE_KEY);
+    }
+  } catch { /* private mode */ }
+  return fromUrl || fromStorage;
+}
+
 /** Thin bar above the app showing who is signed in, read-only state, offline mode, and navigation. */
 const SessionBar = ({ libraryName, readOnly, onBack, isOffline = false, onSwitchToCloud }) => {
   const { user, logout } = useAuth();
@@ -428,6 +464,14 @@ const SessionBar = ({ libraryName, readOnly, onBack, isOffline = false, onSwitch
   useHistoryLayer(pwOpen, setPwOpen);
   useHistoryLayer(profileOpen, setProfileOpen);
   useHistoryLayer(softwareOpen, setSoftwareOpen);
+  React.useEffect(() => {
+    if (isOffline || onBack) return;
+    if (user?.role === 'client_admin') {
+      if (consumePendingRenewIntent()) setSoftwareOpen(true);
+    } else if (user) {
+      consumePendingRenewIntent();
+    }
+  }, [user, isOffline, onBack]);
   return (
     <>
     <div id="session-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 16px', fontSize: 12, background: readOnly ? '#fef3c7' : isOffline ? '#1e293b' : '#111827', color: readOnly ? '#92400e' : '#e5e7eb' }}>
@@ -522,6 +566,8 @@ const RoleRouter = () => {
   // login and the connecting screen no longer offer that path.
   React.useEffect(() => {
     try { localStorage.removeItem('library_mode_preference'); } catch { /* private mode */ }
+    // Preserve ?open=renew across login so owners arriving from reminder links land directly on Renew.
+    capturePendingRenewIntent();
   }, []);
 
   // An invite link must work even if another user is already signed in in this browser.

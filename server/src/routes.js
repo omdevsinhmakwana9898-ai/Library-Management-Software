@@ -47,6 +47,7 @@ import { createPaymentsAdminRouter } from './paymentsAdmin.js';
 import { createWalletAdminRouter } from './walletAdmin.js';
 import { createSystemWhatsappRouter } from './systemWhatsapp.js';
 import { createPlatformMessagingRouter } from './platformMessaging.js';
+import { createPlanExpiryRemindersRouter } from './planExpiryReminders.js';
 import { notifyPasswordChanged } from './passwordChangedNotice.js';
 import { createAssistedResetRouter } from './assistedReset.js';
 import { createBillingAdminRouter } from './billingConfig.js';
@@ -342,6 +343,7 @@ admin.use(createPaymentsAdminRouter()); // Issue #19
 admin.use(createWalletAdminRouter()); // Phase 2 §12 library wallets
 admin.use(createSystemWhatsappRouter()); // system WhatsApp sender (libos-system)
 admin.use(createPlatformMessagingRouter()); // Gmail sender + test email / test WhatsApp
+admin.use(createPlanExpiryRemindersRouter()); // Automatic plan expiry reminders
 admin.use(createAssistedResetRouter()); // Super Admin step-up password reset
 admin.use(createBillingAdminRouter()); // Issue #19 explicit tax/currency policy
 admin.use(createSoftwarePlanAdminRouter()); // Issue #19 offers + referral campaigns

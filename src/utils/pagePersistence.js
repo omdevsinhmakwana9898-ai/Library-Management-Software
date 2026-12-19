@@ -38,6 +38,7 @@ export const SA_TABS = [
   'payments',
   'wallets',
   'messaging',
+  'reminders',
   'support',
   'demos',
   'collections',
