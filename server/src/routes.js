@@ -48,6 +48,7 @@ import { createPaymentsAdminRouter } from './paymentsAdmin.js';
 import { createWalletAdminRouter } from './walletAdmin.js';
 import { createSystemWhatsappRouter } from './systemWhatsapp.js';
 import { createPlatformMessagingRouter } from './platformMessaging.js';
+import { createGmailOauthCallbackRouter } from './gmailOauthSender.js';
 import { createPlanExpiryRemindersRouter } from './planExpiryReminders.js';
 import { notifyPasswordChanged } from './passwordChangedNotice.js';
 import { createAssistedResetRouter } from './assistedReset.js';
@@ -287,6 +288,9 @@ router.use(createPublicEnquiryRouter()); // public QR form; still accepts enquir
 router.use(createPublicDemoRequestRouter()); // public "Book a demo" form; no login, no email or WhatsApp
 router.use(createPublicSupportRouter()); // logged-out tickets in the same SupportTicket collection
 router.use(createPublicPlanRouter()); // read-only software-plan catalogue for the marketing site
+
+// Gmail OAuth sender callback: Google redirects here without a bearer token; verified by a signed state.
+router.use(createGmailOauthCallbackRouter());
 
 // Evolution delivery webhook: no login, verified by a per-instance HMAC token.
 router.use('/whatsapp', createWhatsappWebhookRouter());

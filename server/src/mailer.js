@@ -10,6 +10,7 @@
  */
 import nodemailer from 'nodemailer';
 import { getGmailCredentials } from './platformMessaging.js';
+import { getActiveGmailOauth, sendViaGmailApi } from './gmailOauthSender.js';
 
 export const outbox = []; // test/dev capture only
 let transport = null;
@@ -36,6 +37,7 @@ export const mailEnabled = () => Boolean(process.env.SMTP_HOST) && process.env.N
 /** True when a real sender exists, or when tests capture mail instead of sending. */
 export async function emailDeliveryConfigured() {
   if (process.env.NODE_ENV === 'test') return true;
+  if (await getActiveGmailOauth()) return true;
   if (await getGmailCredentials()) return true;
   return Boolean(process.env.SMTP_HOST);
 }
@@ -46,8 +48,12 @@ function formatFrom(name, address) {
   return `"${clean}" <${address}>`;
 }
 
-/** Resolve the sender. Gmail wins when complete; otherwise env; otherwise null. */
+/** Resolve the sender. Active Gmail OAuth first; else saved SMTP Gmail when complete; otherwise env; otherwise null. */
 export async function resolveMailRoute() {
+  const oauth = await getActiveGmailOauth();
+  if (oauth) {
+    return { mode: 'gmail_oauth', refreshToken: oauth.refreshToken, from: formatFrom(oauth.senderName, oauth.email) };
+  }
   const gmail = await getGmailCredentials();
   if (gmail?.address && gmail?.appPassword) {
     return {
@@ -98,8 +104,40 @@ const cleanAttachments = (list) => (Array.isArray(list) ? list : [])
   .filter(a => a && a.filename && a.content != null)
   .map(a => ({ filename: String(a.filename), content: a.content, contentType: a.contentType || undefined }));
 
-/** Returns true when handed to SMTP; false when captured (not configured / test). Throws on transport failure. */
-export async function sendMail({ to, subject, text, html, attachments }) {
+async function deliverViaRoute(route, { to, subject, text, html }, files) {
+  if (route.mode === 'gmail_oauth') {
+    await sendViaGmailApi({ refreshToken: route.refreshToken, from: route.from, to, subject, text, html, attachments: files });
+    return;
+  }
+  await getTransport(route).sendMail({
+    from: route.from,
+    to,
+    subject,
+    text,
+    html,
+    ...(files.length ? { attachments: files } : {}),
+  });
+}
+
+function envMailRoute() {
+  if (!process.env.SMTP_HOST) return null;
+  return {
+    mode: 'env',
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: String(process.env.SMTP_SECURE || '').toLowerCase() === 'true',
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
+  };
+}
+
+/**
+ * Returns true when handed to SMTP / Gmail API; false when captured (not configured / test). Throws on transport failure.
+ * When a saved DB sender (Gmail OAuth or custom SMTP) fails and env SMTP exists, normal sends retry via env SMTP.
+ * Pass { allowEnvFallback: false } (test-email) to surface the chosen sender's failure instead.
+ */
+export async function sendMail({ to, subject, text, html, attachments, allowEnvFallback = true }) {
   const files = cleanAttachments(attachments);
   const route = await resolveMailRoute();
   const capture = process.env.NODE_ENV === 'test' || !route;
@@ -117,13 +155,14 @@ export async function sendMail({ to, subject, text, html, attachments }) {
     if (outbox.length > 200) outbox.shift();
     return false;
   }
-  await getTransport(route).sendMail({
-    from: route.from,
-    to,
-    subject,
-    text,
-    html,
-    ...(files.length ? { attachments: files } : {}),
-  });
-  return true;
+  try {
+    await deliverViaRoute(route, { to, subject, text, html }, files);
+    return true;
+  } catch (err) {
+    const env = allowEnvFallback && route.mode !== 'env' ? envMailRoute() : null;
+    if (!env) throw err;
+    console.warn(`[mail] ${route.mode} sender failed (${err?.message || 'send_failed'}); retrying via env SMTP sender`);
+    await deliverViaRoute(env, { to, subject, text, html }, files);
+    return true;
+  }
 }
