@@ -15,6 +15,7 @@ import {
   SaRecordTimeline,
   SaStatusBadge,
 } from './saPage';
+import { StudentLimitControl, ManualPaymentControl } from './LibraryControls';
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const fmtStamp = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never');
@@ -31,8 +32,8 @@ export function LibraryDetails({ libraryId, onBack, backLabel = 'Library directo
   const [pendingPlan, setPendingPlan] = useState(null);
   const [savingPlan, setSavingPlan] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (quiet !== true) setLoading(true);
     try {
       const r = await api.adminLibraryDetails(libraryId);
       setLibrary(r.library);
@@ -153,6 +154,14 @@ export function LibraryDetails({ libraryId, onBack, backLabel = 'Library directo
             </select>
           </label>
         </SaFact>
+      </SaRecordSection>
+
+      <SaRecordSection title="Student Limit">
+        <StudentLimitControl libraryId={library.libraryId} />
+      </SaRecordSection>
+
+      <SaRecordSection title="Manual Payment Confirmation / Activate Plan">
+        <ManualPaymentControl library={library} onDone={async () => { await load(true); onChanged?.(); }} />
       </SaRecordSection>
 
       <SaRecordSection title="Owner">

@@ -19,6 +19,7 @@ import { createNotificationRouter } from './notifications.js';
 import { createActionDismissalRouter } from './actionDismissals.js';
 import { createIdSeriesRouter, applyIdSeriesOnSettingsPut } from './idSeries.js';
 import { createInsightsRouter } from './insights.js';
+import { createSuperAdminControlsRouter } from './superadminControls.js';
 import { createBusinessDashboardRouter } from './businessCollections.js';
 import { createSupportRouter, createSupportAdminRouter, createPublicSupportRouter } from './support.js';
 import { createPartnerAdminRouter, createPartnerPortalRouter } from './partners.js';
@@ -334,6 +335,7 @@ admin.use(requireRole('superadmin'));
 
 admin.use(createDemoRequestAdminRouter());
 admin.use(createInsightsRouter());
+admin.use(createSuperAdminControlsRouter()); // Module 4: student limit override + manual payment confirmation
 admin.use(createBusinessDashboardRouter());
 admin.use(createPartnerAdminRouter());
 admin.use(createSupportAdminRouter());
