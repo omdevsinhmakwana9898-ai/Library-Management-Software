@@ -8,6 +8,7 @@ import { addInterval } from '../billing.js';
 import { SoftwarePlan } from '../plans.js';
 import { sendMail } from '../mailer.js';
 import { sendMobileMessage, smsConfigured } from '../messaging.js';
+import { sendSystemWhatsappDocument, systemWhatsappConfigured } from '../systemWhatsapp.js';
 import { textToPdf } from '../pdf.js';
 import { applyOfferOnSettlement, releaseOfferReservation } from './offers.js';
 
@@ -198,8 +199,43 @@ export function softwareReceiptPdf(inv, lib) {
 const SENDING_STALE_MS = Number(process.env.RECEIPT_SENDING_STALE_MS || 120_000);
 const maskTarget = (t) => (t ? String(t).replace(/^(.{2}).*(@.*)$/, '$1***$2').replace(/^(\d{2}).*(\d{4})$/, '$1****$2') : null);
 
+/** Owner contact rules for plan receipts. Unverified optional mobile on email owners is ignored. */
+function resolveOwnerDeliveryContacts(owner, lib = null) {
+  const email = owner?.email || lib?.contactEmail || null;
+  let mobile = null;
+  if (owner?.mobile) {
+    const trusted = owner.mobileVerified === true || !owner.email || owner.emailVerified === false;
+    if (trusted) mobile = owner.mobile;
+  } else if (!email && lib?.phone) {
+    mobile = lib.phone;
+  }
+  return { email: email || null, mobile: mobile || null };
+}
+
+function aggregateDeliveryStatus(channelResults) {
+  const list = Object.values(channelResults);
+  if (!list.length) return { status: 'logged', reason: 'no_verified_channel' };
+  const anySent = list.some((c) => c.status === 'sent');
+  const anyFailed = list.some((c) => c.status === 'failed');
+  const status = anySent ? 'sent' : anyFailed ? 'failed' : 'logged';
+  const allSent = list.every((c) => c.status === 'sent');
+  if (allSent) return { status, reason: null };
+  const keys = Object.keys(channelResults);
+  if (keys.length === 1) {
+    const only = channelResults[keys[0]];
+    return { status, reason: only.reason || null };
+  }
+  const parts = [];
+  for (const [key, c] of Object.entries(channelResults)) {
+    if (c.status === 'sent') continue;
+    const label = key === 'whatsapp' ? 'whatsapp' : key;
+    parts.push(`${label}: ${c.reason || c.status}`);
+  }
+  return { status, reason: parts.length ? parts.join('; ') : null };
+}
+
 /**
- * Deliver one software payment receipt through a verified owner channel.
+ * Deliver one software payment receipt through verified owner channel(s).
  * Automatic (force=false): at most one attempt ever wins the atomic claim; sent/logged/sending are not repeated.
  * Manual resend (force=true): always a real new attempt, recorded atomically BEFORE sending, then finalised.
  * Status is truthful: sent = accepted by a configured transport; logged = synthetic capture (no transport);
@@ -215,15 +251,21 @@ export async function deliverSoftwareReceipt(invoiceId, { force = false, trigger
 
   const owner = await User.findOne({ tenantId: current.tenantId, role: 'client_admin' }).lean();
   const lib = await Library.findOne({ libraryId: current.tenantId }).lean();
-  const email = owner?.email || lib?.contactEmail || null;
-  const mobile = owner?.mobileVerified && owner?.mobile ? owner.mobile : null;
-  const channel = email ? 'email' : (mobile && smsConfigured() ? 'mobile' : 'none');
-  const target = channel === 'email' ? email : channel === 'mobile' ? mobile : null;
+  const { email, mobile } = resolveOwnerDeliveryContacts(owner, lib);
+  const mobileTransport = smsConfigured() || systemWhatsappConfigured();
+  const mobileOk = Boolean(mobile && mobileTransport);
+  const channel = email && mobileOk ? 'both' : email ? 'email' : mobileOk ? 'mobile' : 'none';
+  const maskedEmail = maskTarget(email);
+  const maskedMobile = maskTarget(mobile);
+  const target = channel === 'both'
+    ? [maskedEmail, maskedMobile].filter(Boolean).join(', ')
+    : channel === 'email' ? maskedEmail : channel === 'mobile' ? maskedMobile : null;
+  const expectPdf = channel === 'email' || channel === 'both' || (channel === 'mobile' && systemWhatsappConfigured());
   const now = new Date();
   const attemptId = rid('rda');
   const attempt = {
-    attemptId, at: now, channel, target: maskTarget(target), status: 'sending', reason: null,
-    trigger: trigger || (force ? 'manual_resend' : 'automatic'), actor: actor || null, attachment: channel === 'email',
+    attemptId, at: now, channel, target, status: 'sending', reason: null,
+    trigger: trigger || (force ? 'manual_resend' : 'automatic'), actor: actor || null, attachment: expectPdf,
   };
   const filter = { ...base };
   if (!force) {
@@ -249,35 +291,108 @@ export async function deliverSoftwareReceipt(invoiceId, { force = false, trigger
     return { ok: true, already: true, delivery: fresh?.receiptDelivery };
   }
 
+  const channels = {};
   let result;
   try {
-    if (channel === 'email') {
-      const text = softwareReceiptText(claimed, lib);
-      const accepted = await sendMail({
-        to: email,
-        subject: `My Library OS payment receipt ${claimed.receiptNo}`,
-        text,
-        attachments: [{ filename: `receipt-${claimed.receiptNo}.pdf`, content: textToPdf(text), contentType: 'application/pdf' }],
-      });
-      result = accepted ? { status: 'sent' } : { status: 'logged', reason: 'email_transport_not_configured' };
-    } else if (channel === 'mobile') {
-      const r = await sendMobileMessage({ to: mobile, text: softwareReceiptText(claimed, lib).slice(0, 600) });
-      result = r.sent ? { status: 'sent' } : (r.reason === 'sms_not_configured' ? { status: 'logged', reason: r.reason } : { status: 'failed', reason: r.reason || 'sms_failed' });
-    } else {
+    if (channel === 'none') {
       result = { status: 'logged', reason: mobile ? 'mobile_transport_not_configured' : 'no_verified_channel' };
+    } else {
+      const text = softwareReceiptText(claimed, lib);
+      const pdfName = `receipt-${claimed.receiptNo}.pdf`;
+      const pdf = textToPdf(text);
+
+      if (email && (channel === 'email' || channel === 'both')) {
+        try {
+          const accepted = await sendMail({
+            to: email,
+            subject: `My Library OS payment receipt ${claimed.receiptNo}`,
+            text,
+            attachments: [{ filename: pdfName, content: pdf, contentType: 'application/pdf' }],
+          });
+          const sentAt = accepted ? new Date() : undefined;
+          channels.email = {
+            status: accepted ? 'sent' : 'logged',
+            reason: accepted ? null : 'email_transport_not_configured',
+            target: maskedEmail,
+            attachment: true,
+            ...(sentAt ? { sentAt } : {}),
+          };
+        } catch (e) {
+          channels.email = {
+            status: 'failed',
+            reason: String(e?.message || 'transport_error').slice(0, 200),
+            target: maskedEmail,
+            attachment: true,
+          };
+        }
+      }
+
+      if (mobile && (channel === 'mobile' || channel === 'both')) {
+        try {
+          if (systemWhatsappConfigured()) {
+            const r = await sendSystemWhatsappDocument({
+              to: mobile,
+              text,
+              pdf,
+              fileName: pdfName,
+            });
+            const sentAt = r.sent ? new Date() : undefined;
+            channels.whatsapp = {
+              status: r.sent ? 'sent' : 'logged',
+              reason: r.sent && !r.reason ? null : (r.reason || 'whatsapp_not_sent'),
+              target: maskedMobile,
+              attachment: Boolean(r.document),
+              ...(sentAt ? { sentAt } : {}),
+            };
+          } else if (smsConfigured()) {
+            const r = await sendMobileMessage({ to: mobile, text: text.slice(0, 600) });
+            const sentAt = r.sent ? new Date() : undefined;
+            channels.whatsapp = {
+              status: r.sent ? 'sent' : (r.reason === 'sms_not_configured' ? 'logged' : 'failed'),
+              reason: r.sent ? null : (r.reason || 'sms_failed'),
+              target: maskedMobile,
+              attachment: false,
+              ...(sentAt ? { sentAt } : {}),
+            };
+          } else {
+            channels.whatsapp = {
+              status: 'logged',
+              reason: 'mobile_transport_not_configured',
+              target: maskedMobile,
+              attachment: false,
+            };
+          }
+        } catch (e) {
+          channels.whatsapp = {
+            status: 'failed',
+            reason: String(e?.message || 'transport_error').slice(0, 200),
+            target: maskedMobile,
+            attachment: false,
+          };
+        }
+      }
+
+      result = aggregateDeliveryStatus(channels);
     }
   } catch (e) {
     result = { status: 'failed', reason: String(e?.message || 'transport_error').slice(0, 200) };
   }
+
   // Stage 2: finalise this exact attempt.
   const done = new Date();
+  const anyAttachment = Object.keys(channels).length
+    ? Object.values(channels).some((c) => c.attachment)
+    : expectPdf;
   const finalSet = {
     'receiptDelivery.status': result.status,
     'receiptDelivery.reason': result.reason || null,
+    'receiptDelivery.channel': channel,
     'receiptDelivery.history.$[a].status': result.status,
     'receiptDelivery.history.$[a].reason': result.reason || null,
     'receiptDelivery.history.$[a].finishedAt': done,
+    'receiptDelivery.history.$[a].attachment': anyAttachment,
   };
+  if (Object.keys(channels).length) finalSet['receiptDelivery.channels'] = channels;
   if (result.status === 'sent') finalSet['receiptDelivery.sentAt'] = done;
   const updated = await SoftwareInvoice.findOneAndUpdate(
     { invoiceId },

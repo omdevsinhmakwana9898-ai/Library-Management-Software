@@ -82,6 +82,64 @@ export async function sendSystemWhatsapp({ to, text }, deps = {}) {
   }
 }
 
+function asPdfBuffer(pdf) {
+  if (pdf == null) return null;
+  if (Buffer.isBuffer(pdf)) return pdf.length ? pdf : null;
+  if (pdf instanceof Uint8Array) return pdf.length ? Buffer.from(pdf) : null;
+  try {
+    const buf = Buffer.from(pdf);
+    return buf.length ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Send a PDF document (or text fallback) from the system instance. Never throws.
+ * Prefers sendMedia; if media is missing/fails, still delivers caption text via sendText.
+ */
+export async function sendSystemWhatsappDocument({ to, text, pdf, fileName = 'document.pdf', mimetype = 'application/pdf' }, deps = {}) {
+  try {
+    const c = deps.client || (systemWhatsappConfigured() ? getSystemEvolutionClient() : null);
+    if (!c) return { sent: false, reason: 'not_configured', document: false };
+    const number = normalizePhone(to);
+    if (!number) return { sent: false, reason: 'invalid_number', document: false };
+    const body = String(text || '').trim();
+    if (!body) return { sent: false, reason: 'empty_text', document: false };
+
+    const pdfBuf = asPdfBuffer(pdf);
+    if (typeof c.sendMedia === 'function' && pdfBuf) {
+      try {
+        await c.sendMedia(SYSTEM_INSTANCE, {
+          number,
+          mediatype: 'document',
+          mimetype: mimetype || 'application/pdf',
+          caption: body,
+          media: pdfBuf.toString('base64'),
+          fileName,
+        });
+        return { sent: true, reason: null, document: true };
+      } catch (mediaErr) {
+        if (typeof c.sendText !== 'function') {
+          return { sent: false, reason: String(mediaErr?.message || 'send_failed').slice(0, 200), document: false };
+        }
+        try {
+          await c.sendText(SYSTEM_INSTANCE, number, body);
+          return { sent: true, reason: 'document_failed_text_sent', document: false };
+        } catch (textErr) {
+          return { sent: false, reason: String(textErr?.message || mediaErr?.message || 'send_failed').slice(0, 200), document: false };
+        }
+      }
+    }
+
+    if (typeof c.sendText !== 'function') return { sent: false, reason: 'not_configured', document: false };
+    await c.sendText(SYSTEM_INSTANCE, number, body);
+    return { sent: true, reason: null, document: false };
+  } catch (e) {
+    return { sent: false, reason: String(e?.message || 'send_failed').slice(0, 200), document: false };
+  }
+}
+
 /** Super-admin only. Mounted under /api/admin. */
 export function createSystemWhatsappRouter() {
   const r = express.Router();
