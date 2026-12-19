@@ -1,6 +1,6 @@
 // Issue #19: owner's "My Subscription". No payment provider yet: paid changes explain that.
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { X, Download } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../utils/api';
 
@@ -13,6 +13,16 @@ export function MySubscriptionModal({ libraryName, onClose }) {
   const [busy, setBusy] = useState(false);
   const [interval, setInterval] = useState('month');
   const [del, setDel] = useState(null);
+  const [downloadingId, setDownloadingId] = useState(null);
+  const downloadReceipt = async (inv) => {
+    setDownloadingId(inv.invoiceId);
+    try {
+      await api.softwarePlanReceipt(inv.invoiceId, 'pdf');
+      toast.success('Receipt downloaded');
+    } catch (e) {
+      toast.error(e.message || 'Could not download receipt');
+    } finally { setDownloadingId(null); }
+  };
   const load = () => api.subscription().then(setV).catch(e => toast.error(e.message));
   useEffect(() => { load(); }, []);
   const act = async (fn, ok) => { setBusy(true); try { setV(await fn()); if (ok) toast.success(ok); } catch (e) { toast.error(e.message); } finally { setBusy(false); } };
@@ -90,9 +100,16 @@ export function MySubscriptionModal({ libraryName, onClose }) {
               {v.invoices?.length ? (
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 13 }}>
                   {v.invoices.map(inv => (
-                    <li key={inv.invoiceId} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--border-light, #e5e7eb)' }}>
-                      <span>{inv.invoiceId} · {inv.status}</span>
-                      <span>₹{Number(inv.amount || 0).toLocaleString()}{inv.paidAt ? ` · paid ${fmt(inv.paidAt)}` : ''}</span>
+                    <li key={inv.invoiceId} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '6px 8px', padding: '8px 0', borderBottom: '1px solid var(--border-light, #e5e7eb)', minWidth: 0 }}>
+                      <span style={{ display: 'grid', gap: 2, minWidth: 0, flex: '1 1 160px', overflowWrap: 'anywhere' }}>
+                        <span>{inv.invoiceId} · {inv.status}</span>
+                        <span style={{ color: 'var(--text-secondary)' }}>₹{Number(inv.amount || 0).toLocaleString()}{inv.paidAt ? ` · paid ${fmt(inv.paidAt)}` : ''}</span>
+                      </span>
+                      {inv.status === 'paid' && (
+                        <button type="button" className="btn btn-secondary btn-sm" style={{ flex: '0 0 auto', display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }} disabled={downloadingId !== null} onClick={() => downloadReceipt(inv)} aria-label={`Download receipt ${inv.receiptNo || inv.invoiceId}`}>
+                          <Download size={13} /> {downloadingId === inv.invoiceId ? 'Downloading…' : 'Download receipt'}
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>

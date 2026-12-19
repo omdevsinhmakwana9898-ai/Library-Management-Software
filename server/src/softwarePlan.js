@@ -6,9 +6,8 @@ import { SoftwarePlan, pubPlan } from './plans.js';
 import { addInterval, INTERVALS, intervalMonths, paymentProvider, planPrice, priceQuote } from './billing.js';
 import { getBillingConfig, publicBillingConfig, taxFor } from './billingConfig.js';
 import { SoftwareInvoice, newInvoiceId } from './payments/invoices.js';
-import { settleInvoice, failInvoice, deliverSoftwareReceipt, softwareReceiptText, invoiceFinancials } from './payments/settlement.js';
+import { settleInvoice, failInvoice, deliverSoftwareReceipt, softwareReceiptText, softwareReceiptPdf, invoiceFinancials } from './payments/settlement.js';
 import { reserveOffer, offerCapacityLeft } from './payments/offers.js';
-import { textToPdf } from './pdf.js';
 import { WalletTopup, WalletHold, Offer, OfferRedemption, ReferralCampaign, Referral } from './commerce.js';
 import { walletSnapshot, walletHistory, holdWallet, releaseWalletHold } from './wallet.js';
 import { audit } from './audit.js';
@@ -401,7 +400,7 @@ export function createSoftwarePlanRouter() {
     if (format === 'pdf') {
       res.set('Content-Type', 'application/pdf');
       res.set('Content-Disposition', `attachment; filename="receipt-${inv.receiptNo}.pdf"`);
-      return res.send(textToPdf(body));
+      return res.send(await softwareReceiptPdf(inv, lib));
     }
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="receipt-${inv.receiptNo}.txt"`);
@@ -561,7 +560,7 @@ export function createSoftwarePlanAdminRouter() {
     if (String(req.query?.format || 'txt').toLowerCase() === 'pdf') {
       res.set('Content-Type', 'application/pdf');
       res.set('Content-Disposition', `attachment; filename="receipt-${inv.receiptNo}.pdf"`);
-      return res.send(textToPdf(body));
+      return res.send(await softwareReceiptPdf(inv, lib));
     }
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="receipt-${inv.receiptNo}.txt"`);

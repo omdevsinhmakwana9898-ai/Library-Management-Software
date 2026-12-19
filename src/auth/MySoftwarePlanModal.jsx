@@ -191,7 +191,7 @@ export function MySoftwarePlanModal({ onClose }) {
                         {inv.receiptDelivery?.history?.length ? <ul style={{ paddingLeft: 20 }}>{inv.receiptDelivery.history.map((h, i) => <li key={h._id || `${h.at}-${i}`}>{dateIST(h.at)} · {h.status} · {h.channel || '—'}{h.target ? ` · ${h.target}` : ''}{h.reason ? ` · ${h.reason}` : ''}</li>)}</ul> : <div>No delivery attempts recorded.</div>}
                       </details>
                       {inv.status === 'paid' && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => api.softwarePlanReceipt(inv.invoiceId).catch(e => setError(e.message))}><Download size={13} /> Receipt PDF</button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => api.softwarePlanReceipt(inv.invoiceId).catch(e => setError(e.message))}><Download size={13} /> Download receipt</button>
                         <button type="button" className="btn btn-secondary btn-sm" disabled={deliveringId !== null} onClick={() => deliverReceipt(inv.invoiceId)}>{deliveringId === inv.invoiceId ? 'Requesting…' : 'Resend receipt'}</button>
                       </div>}
                     </article>
