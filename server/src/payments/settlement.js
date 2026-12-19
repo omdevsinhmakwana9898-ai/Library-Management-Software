@@ -9,7 +9,7 @@ import { SoftwarePlan } from '../plans.js';
 import { sendMail } from '../mailer.js';
 import { sendMobileMessage, smsConfigured } from '../messaging.js';
 import { sendSystemWhatsappDocument, systemWhatsappConfigured } from '../systemWhatsapp.js';
-import { textToPdf } from '../pdf.js';
+import { buildSoftwareReceiptPdf } from '../pdf.js';
 import { applyOfferOnSettlement, releaseOfferReservation } from './offers.js';
 
 const rid = (p) => `${p}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
@@ -157,43 +157,133 @@ async function markRequiresRecovery(invoice, { providerRef, gatewayMinor, curren
   return { ok: false, error: 'wallet_hold_released', requiresRecovery: true, invoice };
 }
 
-/** Build plain-text plan receipt body (PLAN-08). Legacy invoices fall back to invoiceFinancials. */
-export function softwareReceiptText(inv, lib) {
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const INTERVAL_LABEL = { month: 'Monthly', monthly: 'Monthly', quarter: 'Quarterly', quarterly: 'Quarterly', year: 'Yearly', yearly: 'Yearly', annual: 'Yearly' };
+const PROVIDER_LABEL = { razorpay: 'Razorpay', paypal: 'PayPal', wallet: 'Wallet', manual: 'Manual', test: 'Test' };
+
+function istParts(d) {
+  const t = new Date(d);
+  if (Number.isNaN(t.getTime())) return null;
+  const x = new Date(t.getTime() + 330 * 60000);
+  return { dd: String(x.getUTCDate()).padStart(2, '0'), mon: MONTHS_SHORT[x.getUTCMonth()], yyyy: x.getUTCFullYear(), h: x.getUTCHours(), m: String(x.getUTCMinutes()).padStart(2, '0') };
+}
+/** "09 Dec 2026" in IST. */
+export function receiptDateIST(d) {
+  const p = d ? istParts(d) : null;
+  return p ? `${p.dd} ${p.mon} ${p.yyyy}` : '';
+}
+/** "09 Dec 2026, 08:35 AM IST". */
+export function receiptDateTimeIST(d) {
+  const p = d ? istParts(d) : null;
+  if (!p) return '';
+  const h12 = p.h % 12 || 12;
+  return `${p.dd} ${p.mon} ${p.yyyy}, ${String(h12).padStart(2, '0')}:${p.m} ${p.h < 12 ? 'AM' : 'PM'} IST`;
+}
+const titleCase = (s) => String(s || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase()).trim();
+const providerLabel = (p) => (p ? (PROVIDER_LABEL[String(p).toLowerCase()] || titleCase(p)) : 'Gateway');
+
+/** Normalised receipt figures shared by the plain-text and structured PDF receipts. */
+export function softwareReceiptModel(inv, lib, opts = {}) {
   const fin = invoiceFinancials(inv);
-  const m = (v) => `${(Number(v || 0) / 100).toFixed(2)} ${inv.currency || 'INR'}`;
+  const cur = inv.currency || 'INR';
+  const m = (v) => `${cur} ${(Number(v || 0) / 100).toFixed(2)}`;
+  const isTopup = inv.kind === 'topup';
   const baseMinor = fin.legacy ? fin.totalMinor : Number(inv.baseMinor || 0);
   const discountMinor = fin.legacy ? 0 : Number(inv.discountMinor || 0);
-  const taxable = fin.legacy ? fin.totalMinor : Number(inv.taxableMinor || Math.max(0, baseMinor - discountMinor));
-  const taxMinor = fin.legacy ? Number(inv.taxMinor || 0) : Number(inv.taxMinor || 0);
-  const paymentId = inv.providerPaymentRef || (inv.gatewayMinor > 0 || fin.legacy ? inv.providerRef : null);
-  const orderId = inv.providerOrderRef || null;
+  const taxableMinor = fin.legacy ? fin.totalMinor : Number(inv.taxableMinor || Math.max(0, baseMinor - discountMinor));
+  const taxMinor = Number(inv.taxMinor || 0);
+  const walletMinor = Number(fin.walletMinor || 0);
+  const gatewayMinor = Number(fin.gatewayMinor || 0);
+  const intervalLabel = inv.interval ? (INTERVAL_LABEL[String(inv.interval).toLowerCase()] || titleCase(inv.interval)) : '';
+  let planName = String(opts.planName || inv.planName || '').trim();
+  if (!planName && inv.planId) planName = titleCase(inv.planId);
+  if (planName && !/\bplan\b/i.test(planName)) planName = `${planName} Plan`;
+  const planTitle = isTopup ? 'Wallet Top-Up' : `${planName || 'Subscription'}${intervalLabel ? ` (${intervalLabel})` : ''}`;
+  const periodText = !isTopup && (inv.periodStart || inv.periodEnd)
+    ? `${inv.periodStart ? receiptDateIST(inv.periodStart) : '-'} - ${inv.periodEnd ? receiptDateIST(inv.periodEnd) : '-'}`
+    : '';
+  const method = walletMinor > 0 && gatewayMinor > 0
+    ? `Wallet + ${providerLabel(inv.provider)}`
+    : gatewayMinor > 0 ? providerLabel(inv.provider) : 'Wallet';
+  const paymentId = inv.providerPaymentRef || (gatewayMinor > 0 || fin.legacy ? inv.providerRef : null) || null;
+  const orderRef = inv.providerOrderRef || null;
+  const fallbackRef = inv.providerRef || `wallet:${inv.invoiceId}`;
+  const rows = [];
+  if (isTopup) rows.push({ label: 'Wallet Top-Up', sub: 'Credit added to My Library OS wallet', amount: m(baseMinor || fin.totalMinor) });
+  else rows.push({ label: planTitle, sub: periodText, amount: m(baseMinor) });
+  if (discountMinor > 0) rows.push({ label: 'Discount', amount: `- ${m(discountMinor)}`, negative: true });
+  if (taxMinor > 0) {
+    rows.push({ label: 'Taxable Value', amount: m(taxableMinor) });
+    rows.push({ label: `GST${inv.taxIncluded ? ' (included in plan price)' : ''}`, amount: m(taxMinor) });
+  }
+  if (walletMinor > 0) {
+    rows.push({ label: 'Wallet used', amount: m(walletMinor) });
+    if (gatewayMinor > 0) rows.push({ label: `Paid via ${providerLabel(inv.provider)}`, amount: m(gatewayMinor) });
+  }
+  let libraryName = String(lib?.name || inv.tenantId || '').trim();
+  if (inv.tenantId && libraryName.endsWith(`(${inv.tenantId})`)) libraryName = libraryName.slice(0, -(`(${inv.tenantId})`.length)).trim();
+  return {
+    status: inv.status || 'paid',
+    isTopup,
+    receiptNo: inv.receiptNo || inv.invoiceId,
+    invoiceId: inv.invoiceId,
+    paidAtText: receiptDateTimeIST(inv.paidAt || inv.updatedAt || Date.now()),
+    libraryName,
+    ownerName: String(opts.ownerName || '').trim(),
+    planTitle,
+    periodText,
+    rows,
+    totalText: m(fin.totalMinor),
+    method,
+    paymentId,
+    orderRef,
+    fallbackRef,
+    // raw values for the plain-text receipt
+    _fin: fin, _m: m, _baseMinor: baseMinor, _discountMinor: discountMinor, _taxableMinor: taxableMinor, _taxMinor: taxMinor, _walletMinor: walletMinor, _gatewayMinor: gatewayMinor,
+  };
+}
+
+/** Build plain-text plan receipt body (PLAN-08). Legacy invoices fall back to invoiceFinancials. Zero rows are hidden. */
+export function softwareReceiptText(inv, lib, opts = {}) {
+  const r = softwareReceiptModel(inv, lib, opts);
+  const fin = r._fin;
+  const m = (v) => (Number(v || 0) / 100).toFixed(2) + ' ' + (inv.currency || 'INR');
   return [
     'MY LIBRARY OS — SOFTWARE PLAN PAYMENT RECEIPT',
     `Receipt: ${inv.receiptNo}`,
     `Invoice: ${inv.invoiceId}`,
-    `Library: ${lib?.name || inv.tenantId} (${inv.tenantId})`,
+    `Library: ${r.libraryName} (${inv.tenantId})`,
     `Status: paid · Paid: ${new Date(inv.paidAt || inv.updatedAt || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`,
     `Plan: ${inv.planId || (inv.kind === 'topup' ? 'Wallet top-up' : 'Subscription')}${inv.interval ? ` (${inv.interval})` : ''}`,
     inv.periodStart || inv.periodEnd ? `Subscription period: ${inv.periodStart ? new Date(inv.periodStart).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—'} to ${inv.periodEnd ? new Date(inv.periodEnd).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—'}` : null,
-    `Plan price: ${m(baseMinor)}`,
-    `Discount: ${m(discountMinor)}`,
-    `Taxable value: ${m(taxable)}`,
-    fin.legacy && !inv.taxMinor ? 'GST: not itemised on this legacy invoice' : `GST${inv.taxIncluded ? ' (included in plan price)' : ' (added)'}: ${m(taxMinor)}`,
+    `Plan price: ${m(r._baseMinor)}`,
+    r._discountMinor > 0 ? `Discount: -${m(r._discountMinor)}` : null,
+    r._taxMinor > 0 ? `Taxable value: ${m(r._taxableMinor)}` : null,
+    r._taxMinor > 0 ? `GST${inv.taxIncluded ? ' (included in plan price)' : ' (added)'}: ${m(r._taxMinor)}` : (fin.legacy && !inv.taxMinor ? null : null),
     `Total: ${m(fin.totalMinor)}`,
-    `Wallet used: ${m(fin.walletMinor)}`,
-    `External gateway paid: ${m(fin.gatewayMinor)}`,
-    `Payment method: ${fin.walletMinor > 0 && fin.gatewayMinor > 0 ? `Wallet + ${inv.provider || 'gateway'}` : fin.gatewayMinor > 0 ? (inv.provider || 'gateway') : 'Wallet'}`,
-    paymentId ? `Payment/capture ID: ${paymentId}` : null,
-    orderId ? `Order ID: ${orderId}` : null,
-    !paymentId && !orderId ? `Transaction reference: ${inv.providerRef || `wallet:${inv.invoiceId}`}` : null,
+    r._walletMinor > 0 ? `Wallet used: ${m(r._walletMinor)}` : null,
+    r._walletMinor > 0 && r._gatewayMinor > 0 ? `External gateway paid: ${m(r._gatewayMinor)}` : null,
+    `Payment method: ${r.method}`,
+    r.paymentId ? `Payment/capture ID: ${r.paymentId}` : null,
+    r.orderRef ? `Order ID: ${r.orderRef}` : null,
+    !r.paymentId && !r.orderRef ? `Transaction reference: ${r.fallbackRef}` : null,
     '',
+    'Subscription and renewal payments are non-refundable.',
     'Gateway fees are absorbed by My Library OS; they are not added to this receipt.',
     'This is a My Library OS subscription receipt, not a student fee receipt.',
   ].filter(v => v !== null).join('\n');
 }
 
-export function softwareReceiptPdf(inv, lib) {
-  return textToPdf(softwareReceiptText(inv, lib));
+/** Structured receipt PDF. Looks up the plan name and owner name when not supplied. */
+export async function softwareReceiptPdf(inv, lib, opts = {}) {
+  const extra = { ...opts };
+  if (!extra.planName && inv?.planId && inv.kind !== 'topup') {
+    try { const plan = await SoftwarePlan.findOne({ planId: inv.planId }).select('name').lean(); if (plan?.name) extra.planName = plan.name; } catch { /* fall back to planId */ }
+  }
+  if (!extra.ownerName && inv?.tenantId) {
+    try { const owner = await User.findOne({ tenantId: inv.tenantId, role: 'client_admin' }).select('name').lean(); if (owner?.name) extra.ownerName = owner.name; } catch { /* optional */ }
+  }
+  return buildSoftwareReceiptPdf(softwareReceiptModel(inv, lib, extra));
 }
 
 const SENDING_STALE_MS = Number(process.env.RECEIPT_SENDING_STALE_MS || 120_000);
@@ -299,7 +389,7 @@ export async function deliverSoftwareReceipt(invoiceId, { force = false, trigger
     } else {
       const text = softwareReceiptText(claimed, lib);
       const pdfName = `receipt-${claimed.receiptNo}.pdf`;
-      const pdf = textToPdf(text);
+      const pdf = await softwareReceiptPdf(claimed, lib);
 
       if (email && (channel === 'email' || channel === 'both')) {
         try {
