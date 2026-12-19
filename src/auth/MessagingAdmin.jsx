@@ -11,13 +11,35 @@ export function MessagingAdmin({ accountMobile = '' }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [testMobile, setTestMobile] = useState('');
+  const [oauthNotice, setOauthNotice] = useState(null);
+  const [redirectUri, setRedirectUri] = useState('');
+
+  const applyCfg = (cfg) => {
+    setSaved(cfg);
+    if (cfg?.gmailOauth?.redirectUri) setRedirectUri(cfg.gmailOauth.redirectUri);
+  };
+
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const status = url.searchParams.get('gmail_oauth');
+      if (!status) return;
+      const reason = url.searchParams.get('reason') || '';
+      setOauthNotice(status === 'connected'
+        ? { ok: true, text: 'Gmail connected. Gmail (Google OAuth) is now the active sender.' }
+        : { ok: false, text: `Gmail connection failed${reason ? ` (${reason.replace(/_/g, ' ')})` : ''}. Please try Connect Gmail again.` });
+      url.searchParams.delete('gmail_oauth');
+      url.searchParams.delete('reason');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    } catch { /* ignore */ }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     api.adminMessagingConfig()
       .then(cfg => {
         if (cancelled) return;
-        setSaved(cfg);
+        applyCfg(cfg);
         setGmail({ senderName: cfg?.gmail?.senderName || '', address: cfg?.gmail?.address || '', appPassword: '' });
       })
       .catch(err => { if (!cancelled) toast.error(err.message || 'Could not load messaging settings'); })
@@ -37,7 +59,7 @@ export function MessagingAdmin({ accountMobile = '' }) {
         },
       };
       const cfg = await api.adminUpdateMessagingConfig(body);
-      setSaved(cfg);
+      applyCfg(cfg);
       setGmail(g => ({ ...g, appPassword: '' }));
       toast.success(cfg?.gmail?.configured ? 'Gmail sender saved' : 'Gmail sender updated');
     } catch (err) {
@@ -66,6 +88,41 @@ export function MessagingAdmin({ accountMobile = '' }) {
     } finally { setBusy(false); }
   };
 
+  const activeMode = saved?.emailSenderMode === 'gmail_oauth' ? 'gmail_oauth' : 'smtp';
+  const oauth = saved?.gmailOauth || {};
+
+  const run = async (fn) => {
+    setBusy(true);
+    try { await fn(); } catch (err) {
+      toast.error(err.message || 'Something went wrong');
+    } finally { setBusy(false); }
+  };
+  const connectGmail = () => run(async () => {
+    const r = await api.adminGmailOauthAuthUrl();
+    if (r?.redirectUri) setRedirectUri(r.redirectUri);
+    if (!r?.url) throw new Error('Google authorization URL was not returned');
+    window.location.assign(r.url);
+  });
+  const disconnectGmail = () => run(async () => {
+    if (!window.confirm('Disconnect Gmail (Google OAuth)? Emails will go back to the SMTP / App Password sender.')) return;
+    applyCfg(await api.adminGmailOauthDisconnect());
+    setOauthNotice(null);
+    toast.success('Gmail disconnected. SMTP / App Password is the active sender.');
+  });
+  const useMode = (mode) => run(async () => {
+    applyCfg(await api.adminUpdateMessagingConfig({ emailSenderMode: mode }));
+    toast.success(mode === 'gmail_oauth' ? 'Gmail (Google OAuth) is now the active sender' : 'SMTP / App Password is now the active sender');
+  });
+
+  const badge = (active) => (
+    <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, whiteSpace: 'nowrap', background: active ? '#dcfce7' : '#f1f5f9', color: active ? '#166534' : '#475569', border: `1px solid ${active ? '#86efac' : '#e2e8f0'}` }}>
+      {active ? 'Active sender' : 'Saved, not active'}
+    </span>
+  );
+  const cardStyle = (active) => ({ padding: 16, display: 'grid', gap: 12, minWidth: 0, border: active ? '2px solid #22c55e' : undefined });
+  const headRow = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' };
+  const btnRow = { display: 'flex', gap: 8, flexWrap: 'wrap' };
+
   return (
     <div id="messaging-settings" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div>
@@ -75,8 +132,18 @@ export function MessagingAdmin({ accountMobile = '' }) {
         </p>
       </div>
 
-      <form className="premium-card" onSubmit={saveGmail} style={{ padding: 16, display: 'grid', gap: 12 }}>
-        <h3 style={{ margin: 0, fontSize: 16 }}>Gmail sender</h3>
+      {oauthNotice && (
+        <div id="gmail-oauth-notice" role="status" style={{ padding: '10px 12px', borderRadius: 8, fontSize: 13, background: oauthNotice.ok ? '#dcfce7' : '#fee2e2', color: oauthNotice.ok ? '#166534' : '#991b1b' }}>{oauthNotice.text}</div>
+      )}
+      <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+        Sender method: both options stay saved. Whichever you saved, connected, or selected last sends the emails.
+      </p>
+
+      <form className="premium-card" id="smtp-sender-card" onSubmit={saveGmail} style={cardStyle(activeMode === 'smtp')}>
+        <div style={headRow}>
+          <h3 style={{ margin: 0, fontSize: 16 }}>SMTP / App Password (Permanent)</h3>
+          {!loading && badge(activeMode === 'smtp')}
+        </div>
         <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
           {loading ? 'Loading…' : saved?.gmail?.configured
             ? `Saved sender ${saved.gmail.senderName ? `${saved.gmail.senderName} ` : ''}<${saved.gmail.address}>. App password is stored encrypted.`
@@ -97,9 +164,49 @@ export function MessagingAdmin({ accountMobile = '' }) {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button id="gmail-save" className="btn btn-primary btn-sm" type="submit" disabled={busy}>Save Gmail sender</button>
           <button id="gmail-test-email" className="btn btn-secondary btn-sm" type="button" onClick={sendTestEmail} disabled={busy}>Send test email</button>
+          {activeMode !== 'smtp' && (
+            <button id="smtp-use-active" className="btn btn-secondary btn-sm" type="button" onClick={() => useMode('smtp')} disabled={busy}>Use as active sender</button>
+          )}
         </div>
         <p style={{ margin: 0, fontSize: 12, color: 'var(--text-tertiary)' }}>The test email goes only to the signed-in Super Admin email address.</p>
       </form>
+
+      <div className="premium-card" id="gmail-oauth-card" style={cardStyle(activeMode === 'gmail_oauth')}>
+        <div style={headRow}>
+          <h3 style={{ margin: 0, fontSize: 16 }}>Connect Gmail (Google OAuth)</h3>
+          {!loading && badge(activeMode === 'gmail_oauth')}
+        </div>
+        <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+          {loading ? 'Loading…' : oauth.connected
+            ? `Connected Gmail: ${oauth.email}${oauth.connectedAt ? ` (since ${new Date(oauth.connectedAt).toLocaleString()})` : ''}.`
+            : 'Not connected. Sign in with Google to let My Library OS send email from that Gmail account.'}
+        </p>
+        {!loading && oauth.configured === false && (
+          <p id="gmail-oauth-missing" style={{ margin: 0, fontSize: 12, color: '#b45309' }}>
+            Server is missing {(oauth.missingEnv || []).join(', ') || 'Google OAuth settings'}. Connect Gmail will work once it is added to the backend.
+          </p>
+        )}
+        <div style={btnRow}>
+          <button id="gmail-oauth-connect" className="btn btn-primary btn-sm" type="button" onClick={connectGmail} disabled={busy}>{oauth.connected ? 'Reconnect Gmail' : 'Connect Gmail'}</button>
+          {oauth.connected && (
+            <button id="gmail-oauth-disconnect" className="btn btn-secondary btn-sm" type="button" onClick={disconnectGmail} disabled={busy}>Disconnect</button>
+          )}
+          {oauth.connected && (
+            <button id="gmail-oauth-test-email" className="btn btn-secondary btn-sm" type="button" onClick={sendTestEmail} disabled={busy}>Send test email</button>
+          )}
+          {oauth.connected && activeMode !== 'gmail_oauth' && (
+            <button id="gmail-oauth-use-active" className="btn btn-secondary btn-sm" type="button" onClick={() => useMode('gmail_oauth')} disabled={busy}>Use as active sender</button>
+          )}
+        </div>
+        {(redirectUri || oauth.redirectUri) && (
+          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>
+            Redirect URI for Google Cloud Console: <code id="gmail-oauth-redirect-uri">{redirectUri || oauth.redirectUri}</code>
+          </p>
+        )}
+        <p style={{ margin: 0, fontSize: 12, color: 'var(--text-tertiary)' }}>
+          Note: while the Google Cloud app is in Testing mode, Google expires this connection every 7 days (reconnect then); publishing/verifying the app makes it permanent. SMTP / App Password never expires.
+        </p>
+      </div>
 
       <SystemWhatsAppAdmin />
 

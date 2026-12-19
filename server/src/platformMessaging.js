@@ -8,6 +8,7 @@ import { User } from './models.js';
 import { EMAIL_RE, maskEmail, normalizeMobile, isMobile } from './identity.js';
 import { sendSystemWhatsapp, systemWhatsappConfigured } from './systemWhatsapp.js';
 import { throttleHit } from './throttle.js';
+import { oauthPublicView, createGmailOauthAdminRouter } from './gmailOauthSender.js';
 
 const schema = new mongoose.Schema({
   _id: { type: String, default: 'default' },
@@ -16,6 +17,16 @@ const schema = new mongoose.Schema({
     address: { type: String, default: '' },
     appPasswordEnc: { type: String, default: '' },
   },
+  // Optional second sender: Connect Gmail (Google OAuth). Stored independently of gmail (SMTP).
+  gmailOauth: {
+    email: { type: String, default: '' },
+    refreshTokenEnc: { type: String, default: '' },
+    connectedAt: { type: Date, default: null },
+    connectedBy: { type: String, default: null },
+  },
+  // Active sender: 'smtp' (SMTP / App Password or env) or 'gmail_oauth'. Last saved/connected/selected wins.
+  emailSenderMode: { type: String, default: 'smtp' },
+  emailSenderModeAt: { type: Date, default: null },
   updatedBy: String,
   updatedAt: Date,
 }, { collection: 'platform_messaging_config' });
@@ -38,6 +49,7 @@ function publicView(doc) {
     },
     updatedBy: d.updatedBy || null,
     updatedAt: d.updatedAt || null,
+    ...oauthPublicView(d),
   };
 }
 
@@ -93,6 +105,8 @@ export async function updateGmailSender(body, { updatedBy } = {}) {
   doc.updatedBy = updatedBy || null;
   doc.updatedAt = new Date();
   doc.markModified('gmail');
+  doc.emailSenderMode = 'smtp';
+  doc.emailSenderModeAt = new Date();
   await doc.save();
   return publicView(doc);
 }
@@ -104,13 +118,24 @@ const maskedMobile = (m) => (m ? `••••${String(m).replace(/\D/g, '').sli
 export function createPlatformMessagingRouter() {
   const r = express.Router();
   r.use(requireRole('superadmin'));
+  r.use(createGmailOauthAdminRouter());
 
   r.get('/messaging/config', wrap(async (_req, res) => {
     res.json(publicView(await getPlatformMessagingConfig()));
   }));
 
   r.put('/messaging/config', wrap(async (req, res) => {
-    const view = await updateGmailSender(req.body, { updatedBy: req.user.email });
+    const body = req.body || {};
+    let view;
+    let modeOnly = false;
+    if (body.gmail !== undefined || body.emailSenderMode === undefined) {
+      view = await updateGmailSender(body, { updatedBy: req.user.email });
+    }
+    if (body.emailSenderMode !== undefined) {
+      const { setEmailSenderMode } = await import('./gmailOauthSender.js');
+      view = publicView(await setEmailSenderMode(String(body.emailSenderMode)));
+      modeOnly = body.gmail === undefined;
+    }
     const { resetMailTransport } = await import('./mailer.js');
     resetMailTransport();
     await audit(req, 'messaging.gmail_updated', {
@@ -118,6 +143,8 @@ export function createPlatformMessagingRouter() {
         address: view.gmail.address ? maskEmail(view.gmail.address) : '',
         configured: view.gmail.configured,
         cleared: Boolean(req.body?.gmail?.clear),
+        activeMode: view.emailSenderMode,
+        modeOnly,
       },
     });
     res.json(view);
@@ -137,6 +164,7 @@ export function createPlatformMessagingRouter() {
         to,
         subject: 'My Library OS test email',
         text: 'This is a test email from My Library OS messaging settings. If you did not request it, you can ignore this message.',
+        allowEnvFallback: false,
       });
     } catch (e) {
       console.error('[messaging] test email failed:', e?.message || 'send_failed');
