@@ -61,33 +61,34 @@ const Bars = ({ rows, label, value, color = '#111827', fmt = (v) => v }) => {
 };
 
 
-const MONTHLY_COLLECTIONS_PREVIEW = 3;
+const BREAKDOWN_PREVIEW = 3;
 
-const MonthlyCollectionsBars = ({ rows }) => {
+const LimitedBars = ({ rows, id, sort, ...barProps }) => {
   const [expanded, setExpanded] = useState(false);
-  const sorted = [...(rows || [])].sort((a, b) => String(b.month || '').localeCompare(String(a.month || '')));
-  const visible = expanded ? sorted : sorted.slice(0, MONTHLY_COLLECTIONS_PREVIEW);
-  const hidden = sorted.length - MONTHLY_COLLECTIONS_PREVIEW;
+  const list = sort ? [...(rows || [])].sort(sort) : [...(rows || [])];
+  const visible = expanded ? list : list.slice(0, BREAKDOWN_PREVIEW);
+  const hidden = list.length - BREAKDOWN_PREVIEW;
   return (
-    <div id="sa-monthly-collections" style={{ minWidth: 0 }}>
-      <Bars rows={visible} label="month" value="collectedMinor" color="#0f766e" fmt={inrMinor} />
+    <div id={id} style={{ minWidth: 0 }}>
+      <Bars rows={visible} {...barProps} />
       {hidden > 0 && (
         <button
           type="button"
-          id="sa-monthly-collections-toggle"
+          id={id + '-toggle'}
           className="btn btn-secondary"
           aria-expanded={expanded}
-          aria-controls="sa-monthly-collections"
+          aria-controls={id}
           onClick={() => setExpanded(v => !v)}
           style={{ marginTop: 12, width: '100%', justifyContent: 'center', fontSize: 13 }}
         >
-          {expanded ? 'Show less' : 'Show older months (' + hidden + ')'}
+          {expanded ? 'Show less' : 'Show more (' + hidden + ')'}
         </button>
       )}
     </div>
   );
 };
 
+const newestMonthFirst = (a, b) => String(b.month || '').localeCompare(String(a.month || ''));
 
 function saScreen(view, insightNav, planDetailId) {
   if (view === 'insights' && insightNav?.page === 'analytics') return 'insights-analytics';
@@ -407,19 +408,19 @@ export function SuperAdminDashboard({ onOpenLibrary }) {
             {business && (
               <div id="sa-business-charts" style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
                 <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
+                  <strong style={{ fontSize: 15 }}>Monthly Software Collections</strong>
+                  <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Verified gateway cash by month. The current month is marked.</p>
+                  <LimitedBars id="sa-monthly-collections" rows={business.charts.monthlyCollections} sort={newestMonthFirst} label="month" value="collectedMinor" color="#0f766e" fmt={inrMinor} />
+                </div>
+                <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
                   <strong style={{ fontSize: 15 }}>Popular Software Plans</strong>
                   <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Libraries currently on each software plan.</p>
-                  <Bars rows={business.charts.popularPlans} label="name" value="libraries" color="#2563eb" />
+                  <LimitedBars id="sa-popular-plans" rows={business.charts.popularPlans} label="name" value="libraries" color="#2563eb" />
                 </div>
                 <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
                   <strong style={{ fontSize: 15 }}>Cities — Active Libraries</strong>
                   <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Active libraries by registered city. Empty cities are Unknown.</p>
-                  <Bars rows={business.charts.cities} label="city" value="libraries" color="#7c3aed" />
-                </div>
-                <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
-                  <strong style={{ fontSize: 15 }}>Monthly Software Collections</strong>
-                  <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Verified gateway cash by month. The current month is marked.</p>
-                  <MonthlyCollectionsBars rows={business.charts.monthlyCollections} />
+                  <LimitedBars id="sa-cities" rows={business.charts.cities} label="city" value="libraries" color="#7c3aed" />
                 </div>
               </div>
             )}
