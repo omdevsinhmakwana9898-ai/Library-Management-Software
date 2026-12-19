@@ -61,6 +61,34 @@ const Bars = ({ rows, label, value, color = '#111827', fmt = (v) => v }) => {
 };
 
 
+const MONTHLY_COLLECTIONS_PREVIEW = 3;
+
+const MonthlyCollectionsBars = ({ rows }) => {
+  const [expanded, setExpanded] = useState(false);
+  const sorted = [...(rows || [])].sort((a, b) => String(b.month || '').localeCompare(String(a.month || '')));
+  const visible = expanded ? sorted : sorted.slice(0, MONTHLY_COLLECTIONS_PREVIEW);
+  const hidden = sorted.length - MONTHLY_COLLECTIONS_PREVIEW;
+  return (
+    <div id="sa-monthly-collections" style={{ minWidth: 0 }}>
+      <Bars rows={visible} label="month" value="collectedMinor" color="#0f766e" fmt={inrMinor} />
+      {hidden > 0 && (
+        <button
+          type="button"
+          id="sa-monthly-collections-toggle"
+          className="btn btn-secondary"
+          aria-expanded={expanded}
+          aria-controls="sa-monthly-collections"
+          onClick={() => setExpanded(v => !v)}
+          style={{ marginTop: 12, width: '100%', justifyContent: 'center', fontSize: 13 }}
+        >
+          {expanded ? 'Show less' : 'Show older months (' + hidden + ')'}
+        </button>
+      )}
+    </div>
+  );
+};
+
+
 function saScreen(view, insightNav, planDetailId) {
   if (view === 'insights' && insightNav?.page === 'analytics') return 'insights-analytics';
   if (view === 'insights' && insightNav?.page === 'details') return 'insights-details';
@@ -391,7 +419,7 @@ export function SuperAdminDashboard({ onOpenLibrary }) {
                 <div className="premium-card" style={{ padding: 16, minWidth: 0 }}>
                   <strong style={{ fontSize: 15 }}>Monthly Software Collections</strong>
                   <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 10px' }}>Verified gateway cash by month. The current month is marked.</p>
-                  <Bars rows={business.charts.monthlyCollections} label="month" value="collectedMinor" color="#0f766e" fmt={inrMinor} />
+                  <MonthlyCollectionsBars rows={business.charts.monthlyCollections} />
                 </div>
               </div>
             )}
