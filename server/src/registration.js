@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { sendMail } from './mailer.js';
 import { sendMobileMessage } from './messaging.js';
 import { textToPdf } from './pdf.js';
+import { User } from './models.js';
 
 const schema = new mongoose.Schema({
   confirmationNumber: { type: String, required: true, unique: true, index: true },
@@ -23,13 +24,14 @@ const schema = new mongoose.Schema({
   trialEndsAt: Date,
   registeredAt: { type: Date, default: Date.now },
   supportContact: String,
-  channel: { type: String, enum: ['email', 'mobile'], default: 'email' },
+  channel: { type: String, enum: ['email', 'mobile', 'both'], default: 'email' },
   delivery: {
     status: { type: String, enum: ['pending', 'sent', 'logged', 'failed'], default: 'pending' },
     attempts: { type: Number, default: 0 },
     lastAttemptAt: Date,
     sentAt: Date,
     reason: String,
+    channels: { type: mongoose.Schema.Types.Mixed, default: undefined },
     history: { type: [{ at: Date, channel: String, target: String, status: String, reason: String }], default: [] },
   },
 }, { timestamps: true });
@@ -40,6 +42,22 @@ export const RegistrationConfirmation = mongoose.models.RegistrationConfirmation
 export const supportContact = () => String(process.env.SUPPORT_EMAIL || '').trim() || 'mylibraryosadmin@gmail.com';
 
 const newNumber = () => `REG-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+const maskTarget = (t) => (t ? String(t).replace(/^(.{2}).*(@.*)$/, '$1***$2').replace(/^(\d{2}).*(\d{4})$/, '$1****$2') : null);
+
+/** Same trust rules as software receipts: unverified optional mobile on email owners is ignored. */
+function resolveOwnerDeliveryContacts(owner, fallback = {}) {
+  const email = owner?.email || fallback.email || null;
+  let mobile = null;
+  if (owner?.mobile) {
+    const trusted = owner.mobileVerified === true || !owner.email || owner.emailVerified === false;
+    if (trusted) mobile = owner.mobile;
+  } else if (!owner && fallback.mobile) {
+    // Only when the owner account cannot be loaded; a library phone is not an owner contact.
+    mobile = fallback.mobile;
+  }
+  return { email: email || null, mobile: mobile || null };
+}
 
 export function paymentLabel(subscription) {
   const status = subscription?.status;
@@ -108,40 +126,116 @@ export function registrationConfirmationText(doc, library) {
   ].filter(Boolean).join('\n');
 }
 
-/** Sends through the verified channel; failures are recorded and can be retried. */
+/** Sends through verified channel(s); failures are recorded and can be retried. Never throws. */
 export async function deliverRegistrationConfirmation(docId) {
   const doc = await RegistrationConfirmation.findById(docId);
   if (!doc) return null;
   const text = registrationConfirmationText(doc);
   doc.delivery.attempts = Number(doc.delivery.attempts || 0) + 1;
   doc.delivery.lastAttemptAt = new Date();
-  let result;
-  if (doc.channel === 'mobile') {
-    if (!doc.mobile) {
-      result = { sent: false, logged: true, reason: 'no_verified_mobile' };
-    } else {
-      result = await sendMobileMessage({ to: doc.mobile, text });
+  if (!Array.isArray(doc.delivery.history)) doc.delivery.history = [];
+
+  let owner = null;
+  try {
+    if (doc.ownerUserId) owner = await User.findById(doc.ownerUserId).lean();
+    if (!owner) owner = await User.findOne({ tenantId: doc.tenantId, role: 'client_admin' }).lean();
+  } catch {
+    owner = null;
+  }
+
+  const contacts = resolveOwnerDeliveryContacts(owner, { email: doc.email, mobile: doc.mobile });
+  let email = contacts.email;
+  let mobile = contacts.mobile;
+  // Legacy mobile signup docs: treat stored mobile as available for that channel.
+  if (doc.channel === 'mobile' && doc.mobile) mobile = doc.mobile;
+  if (!email && doc.email && doc.channel === 'email') email = doc.email;
+
+  const tryEmail = Boolean(email);
+  const tryMobile = Boolean(mobile);
+  const channels = {};
+
+  if (tryMobile) {
+    let result;
+    try {
+      if (!mobile) {
+        result = { sent: false, logged: true, reason: 'no_verified_mobile' };
+      } else {
+        result = await sendMobileMessage({ to: mobile, text });
+      }
+    } catch (e) {
+      result = { sent: false, logged: false, reason: String(e?.message || 'transport_error').slice(0, 200) };
     }
-  } else {
-    if (!doc.email) {
-      result = { sent: false, logged: true, reason: 'no_verified_email' };
-    } else {
-      const sent = await sendMail({ to: doc.email, subject: `My Library OS registration confirmed — ${doc.confirmationNumber}`, text });
-      result = sent ? { sent: true } : { sent: false, logged: true, reason: 'email_transport_not_configured' };
+    const status = result.sent ? 'sent' : (result.logged ? 'logged' : 'failed');
+    channels.whatsapp = { status, reason: result.reason || null, target: maskTarget(mobile) };
+    doc.delivery.history.push({
+      at: new Date(),
+      channel: 'mobile',
+      target: maskTarget(mobile),
+      status,
+      reason: result.reason || null,
+    });
+  }
+
+  if (tryEmail) {
+    let result;
+    try {
+      if (!email) {
+        result = { sent: false, logged: true, reason: 'no_verified_email' };
+      } else {
+        const sent = await sendMail({ to: email, subject: `My Library OS registration confirmed — ${doc.confirmationNumber}`, text });
+        result = sent ? { sent: true } : { sent: false, logged: true, reason: 'email_transport_not_configured' };
+      }
+    } catch (e) {
+      result = { sent: false, logged: false, reason: String(e?.message || 'transport_error').slice(0, 200) };
+    }
+    const status = result.sent ? 'sent' : (result.logged ? 'logged' : 'failed');
+    channels.email = { status, reason: result.reason || null, target: maskTarget(email) };
+    doc.delivery.history.push({
+      at: new Date(),
+      channel: 'email',
+      target: maskTarget(email),
+      status,
+      reason: result.reason || null,
+    });
+  }
+
+  if (!tryEmail && !tryMobile) {
+    const reason = doc.channel === 'mobile' ? 'no_verified_mobile' : 'no_verified_email';
+    const status = 'logged';
+    doc.delivery.status = status;
+    doc.delivery.reason = reason;
+    doc.delivery.history.push({
+      at: new Date(),
+      channel: doc.channel,
+      target: null,
+      status,
+      reason,
+    });
+    await doc.save();
+    return doc;
+  }
+
+  const list = Object.values(channels);
+  const anySent = list.some((c) => c.status === 'sent');
+  const anyFailed = list.some((c) => c.status === 'failed');
+  const status = anySent ? 'sent' : anyFailed ? 'failed' : 'logged';
+  const allSent = list.every((c) => c.status === 'sent');
+  let reason = null;
+  if (!allSent) {
+    if (list.length === 1) reason = list[0].reason || null;
+    else {
+      reason = Object.entries(channels)
+        .filter(([, c]) => c.status !== 'sent')
+        .map(([key, c]) => `${key === 'whatsapp' ? 'whatsapp' : key}: ${c.reason || c.status}`)
+        .join('; ') || null;
     }
   }
-  doc.delivery.status = result.sent ? 'sent' : (result.logged ? 'logged' : 'failed');
-  doc.delivery.sentAt = result.sent ? new Date() : doc.delivery.sentAt;
-  doc.delivery.reason = result.reason || undefined;
-  if (!Array.isArray(doc.delivery.history)) doc.delivery.history = [];
-  const target = doc.channel === 'mobile' ? doc.mobile : doc.email;
-  doc.delivery.history.push({
-    at: new Date(),
-    channel: doc.channel,
-    target: target ? String(target).replace(/^(.{2}).*(@.*)$/, '$1***$2').replace(/^(\d{2}).*(\d{4})$/, '$1****$2') : null,
-    status: doc.delivery.status,
-    reason: result.reason || null,
-  });
+
+  if (tryEmail && tryMobile) doc.channel = 'both';
+  doc.delivery.status = status;
+  doc.delivery.sentAt = anySent ? new Date() : doc.delivery.sentAt;
+  doc.delivery.reason = reason || undefined;
+  doc.delivery.channels = channels;
   await doc.save();
   return doc;
 }

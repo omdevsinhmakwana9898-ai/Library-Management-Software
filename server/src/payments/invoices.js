@@ -44,6 +44,8 @@ const schema = new mongoose.Schema({
     sentAt: Date,
     channel: String,
     reason: String,
+    // Per-channel outcomes when dual delivery runs (email + whatsapp keys).
+    channels: { type: mongoose.Schema.Types.Mixed, default: undefined },
     history: { type: [{ attemptId: String, at: Date, finishedAt: Date, channel: String, target: String, status: String, reason: String, trigger: String, actor: String, attachment: Boolean }], default: [] },
   },
   providerEventId: String,
