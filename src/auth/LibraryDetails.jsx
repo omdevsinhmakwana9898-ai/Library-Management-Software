@@ -15,6 +15,8 @@ import {
   SaRecordTimeline,
   SaStatusBadge,
 } from './saPage';
+import { LimitPaymentEntry, LimitPaymentPage } from './LibraryControls';
+import { useBackClose } from '../utils/useBackClose';
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const fmtStamp = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never');
@@ -30,9 +32,11 @@ export function LibraryDetails({ libraryId, onBack, backLabel = 'Library directo
   const [plans, setPlans] = useState([]);
   const [pendingPlan, setPendingPlan] = useState(null);
   const [savingPlan, setSavingPlan] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  useBackClose(controlsOpen, () => setControlsOpen(false), () => setControlsOpen(true));
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (quiet !== true) setLoading(true);
     try {
       const r = await api.adminLibraryDetails(libraryId);
       setLibrary(r.library);
@@ -94,7 +98,7 @@ export function LibraryDetails({ libraryId, onBack, backLabel = 'Library directo
     finally { setSavingPlan(false); }
   };
 
-  if (loading) return <SaPage id="sa-library-details"><p style={{ margin: 0 }}>Loading library…</p></SaPage>;
+  if (loading && !library) return <SaPage id="sa-library-details"><p style={{ margin: 0 }}>Loading library…</p></SaPage>;
   if (!library) {
     return (
       <SaPage id="sa-library-details">
@@ -153,6 +157,10 @@ export function LibraryDetails({ libraryId, onBack, backLabel = 'Library directo
             </select>
           </label>
         </SaFact>
+      </SaRecordSection>
+
+      <SaRecordSection title="Limit & Manual Payment">
+        <LimitPaymentEntry libraryId={library.libraryId} onOpen={() => setControlsOpen(true)} />
       </SaRecordSection>
 
       <SaRecordSection title="Owner">
@@ -222,6 +230,13 @@ export function LibraryDetails({ libraryId, onBack, backLabel = 'Library directo
             </div>
           </form>
         </div>
+      )}
+      {controlsOpen && (
+        <LimitPaymentPage
+          library={library}
+          onBack={() => setControlsOpen(false)}
+          onChanged={async () => { await load(true); onChanged?.(); }}
+        />
       )}
     </SaPage>
   );
