@@ -1,6 +1,7 @@
 import { confirmNameMatches } from '../utils/confirmName';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronUp, LogOut, Plus, RefreshCw, Shield, UserPlus } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronUp, LogOut, Menu, Plus, RefreshCw, Shield, UserPlus, X } from 'lucide-react';
 import { AssistedPasswordReset } from './AssistedPasswordReset';
 import toast, { Toaster } from 'react-hot-toast';
 import { api } from '../utils/api';
@@ -171,6 +172,40 @@ function readInitialSaState() {
   return state;
 }
 
+const PLAN_VIEWS = ['plans', 'library-plans', 'reminders'];
+
+// Top-level Super Admin sections. Software plans, Library plans and Plan
+// reminders live together under one "Plans" entry (inner sub-tabs below).
+const SA_NAV = [
+  { key: 'business', label: 'Business dashboard', title: 'Business dashboard' },
+  { key: 'insights', label: 'Library Insights & Analytics', title: 'Library Insights & Analytics' },
+  { key: 'partners', label: 'Partners & Commissions', title: 'Partners & Commissions', tabId: 'sa-tab-partners' },
+  { key: 'plans', label: 'Plans', title: 'Plans' },
+  { key: 'payments', label: 'Payments', title: 'Payments', tabId: 'sa-tab-payments' },
+  { key: 'wallets', label: 'Library wallets', title: 'Library wallets', tabId: 'sa-tab-wallets' },
+  { key: 'messaging', label: 'Messaging', title: 'Messaging', tabId: 'sa-tab-messaging' },
+  { key: 'support', label: 'Support tickets', title: 'Support tickets' },
+  { key: 'demos', label: 'Demo requests', title: 'Demo requests' },
+];
+
+const PLAN_SUBTABS = [
+  { view: 'plans', label: 'Software plans', tabId: 'sa-tab-software-plans' },
+  { view: 'library-plans', label: 'Library plans', tabId: 'sa-tab-library-plans' },
+  { view: 'reminders', label: 'Plan reminders', tabId: 'sa-tab-reminders' },
+];
+
+function navKeyForView(view) {
+  if (PLAN_VIEWS.includes(view)) return 'plans';
+  if (view === 'collections') return 'business';
+  return view;
+}
+
+function sectionTitle(view) {
+  if (view === 'collections') return 'Collection details';
+  const item = SA_NAV.find(n => n.key === navKeyForView(view));
+  return item ? item.title : 'Super Admin';
+}
+
 export function SuperAdminDashboard({ onOpenLibrary }) {
   const { user, logout } = useAuth();
   const [libraries, setLibraries] = useState([]);
@@ -200,6 +235,44 @@ export function SuperAdminDashboard({ onOpenLibrary }) {
   useHistoryLayer(inviteFor, setInviteFor);
   useHistoryLayer(deleteFor, setDeleteFor);
   useHistoryLayer(resetFor, setResetFor);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useHistoryLayer(menuOpen, setMenuOpen);
+  const lastPlanView = useRef(PLAN_VIEWS.includes(saBoot.view) ? saBoot.view : 'plans');
+  useEffect(() => { if (PLAN_VIEWS.includes(view)) lastPlanView.current = view; }, [view]);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setMenuOpen(false); };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = prevOverflow; window.removeEventListener('keydown', onKey); };
+  }, [menuOpen]);
+
+  const selectNav = (key) => {
+    setMenuOpen(false);
+    if (key === 'plans') {
+      const target = PLAN_VIEWS.includes(viewRef.current) ? viewRef.current : lastPlanView.current;
+      viewRef.current = target;
+      setView(target);
+      if (target !== 'library-plans') setPlanDetailId(null);
+      return;
+    }
+    viewRef.current = key;
+    setView(key);
+    if (key === 'insights') setInsightNav(null);
+    if (key === 'payments') setPaymentsKey(k => k + 1);
+    setPlanDetailId(null);
+  };
+
+  const selectPlanSubtab = (target) => {
+    viewRef.current = target;
+    setView(target);
+    if (target === 'plans') setPlanDetailId(null);
+  };
+
+  const activeNavKey = navKeyForView(view);
+  const supportCount = summary?.kpis?.support?.value;
+  const navLabel = (item) => (item.key === 'support' && supportCount ? `${item.label} (${supportCount})` : item.label);
 
   useEffect(() => initHistory(
     saScreen(view, insightNav, planDetailId),
@@ -326,33 +399,95 @@ export function SuperAdminDashboard({ onOpenLibrary }) {
   return (
     <div style={{ minHeight: '100vh', overflowY: 'auto' }}>
       <header className="glass-panel sa-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 24px', position: 'sticky', top: 0, zIndex: 10 }}>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <Shield size={22} />
-          <div>
-            <h1 style={{ fontSize: 18, fontWeight: 700 }}>Super Admin — My Library OS</h1>
-            <p style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{user?.email}</p>
+        <div className="sa-header-brand" style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
+          <button
+            type="button"
+            id="sa-mobile-menu-toggle"
+            className="sa-compact-only icon-btn"
+            aria-label="Open menu"
+            aria-expanded={menuOpen}
+            aria-controls="sa-menu-drawer"
+            onClick={() => setMenuOpen(true)}
+          >
+            <Menu size={20} />
+          </button>
+          <Shield size={22} className="sa-wide-only" />
+          <div style={{ minWidth: 0 }}>
+            <h1 className="sa-header-title">Super Admin — My Library OS</h1>
+            <p className="sa-header-section sa-compact-only">{sectionTitle(view)}</p>
+            <p className="sa-header-email sa-wide-only" style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{user?.email}</p>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={refreshLibraries} disabled={loading} aria-busy={loading}><RefreshCw size={14} /> <span>{loading ? SUPERADMIN_REFRESH.refreshing : 'Refresh'}</span></button>
-          <button className="btn btn-ghost btn-sm" onClick={logout}><LogOut size={14} /> <span>Sign out</span></button>
+        <div className="sa-header-actions" style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+          <button type="button" className="btn btn-secondary btn-sm sa-refresh" onClick={refreshLibraries} disabled={loading} aria-busy={loading} aria-label="Refresh"><RefreshCw size={14} /> <span>{loading ? SUPERADMIN_REFRESH.refreshing : 'Refresh'}</span></button>
+          <button className="btn btn-ghost btn-sm sa-wide-only" onClick={logout}><LogOut size={14} /> <span>Sign out</span></button>
         </div>
       </header>
 
+      {menuOpen && createPortal(
+        <div className="sa-menu-layer sa-compact-only">
+          <div className="sa-menu-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+          <nav id="sa-menu-drawer" className="sa-menu-drawer" aria-label="Super Admin sections" role="dialog" aria-modal="true">
+            <div className="sa-menu-head">
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
+                <span className="sa-menu-avatar" aria-hidden="true"><Shield size={18} /></span>
+                <div style={{ minWidth: 0 }}>
+                  <strong style={{ display: 'block', fontSize: 14, fontWeight: 700 }}>Super Admin</strong>
+                  <span className="sa-menu-email">{user?.email}</span>
+                </div>
+              </div>
+              <button type="button" id="sa-menu-close" className="icon-btn" aria-label="Close menu" onClick={() => setMenuOpen(false)}><X size={20} /></button>
+            </div>
+            <div className="sa-menu-list">
+              {SA_NAV.map(item => {
+                const active = activeNavKey === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    id={`sa-menu-${item.key}`}
+                    className={`sa-menu-item${active ? ' active' : ''}`}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => selectNav(item.key)}
+                  >
+                    <span>{navLabel(item)}</span>
+                    {item.key === 'plans' && <span className="sa-menu-item-sub">Software · Library · Reminders</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="sa-menu-foot">
+              <button type="button" className="btn btn-secondary" onClick={() => { setMenuOpen(false); logout(); }} style={{ width: '100%', justifyContent: 'center' }}><LogOut size={16} /> <span>Sign out</span></button>
+            </div>
+          </nav>
+        </div>,
+        document.body,
+      )}
+
       <main className="sa-main" style={{ padding: 24, maxWidth: 1200, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
-        <div role="tablist" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button role="tab" aria-selected={view === 'business'} className={`btn btn-sm ${view === 'business' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'business'; setView('business'); }}>Business dashboard</button>
-          <button role="tab" aria-selected={view === 'insights'} className={`btn btn-sm ${view === 'insights' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'insights'; setView('insights'); setInsightNav(null); }}>Library Insights &amp; Analytics</button>
-          <button role="tab" id="sa-tab-partners" aria-selected={view === 'partners'} className={`btn btn-sm ${view === 'partners' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'partners'; setView('partners'); }}>Partners &amp; Commissions</button>
-          <button role="tab" id="sa-tab-software-plans" aria-selected={view === 'plans'} className={`btn btn-sm ${view === 'plans' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'plans'; setView('plans'); setPlanDetailId(null); }}>Software plans</button>
-          <button role="tab" id="sa-tab-library-plans" aria-selected={view === 'library-plans'} className={`btn btn-sm ${view === 'library-plans' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'library-plans'; setView('library-plans'); }}>Library plans</button>
-          <button role="tab" id="sa-tab-payments" aria-selected={view === 'payments'} className={`btn btn-sm ${view === 'payments' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'payments'; setView('payments'); setPaymentsKey(k => k + 1); }}>Payments</button>
-          <button role="tab" id="sa-tab-wallets" aria-selected={view === 'wallets'} className={`btn btn-sm ${view === 'wallets' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'wallets'; setView('wallets'); }}>Library wallets</button>
-          <button role="tab" id="sa-tab-messaging" aria-selected={view === 'messaging'} className={`btn btn-sm ${view === 'messaging' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'messaging'; setView('messaging'); }}>Messaging</button>
-          <button role="tab" id="sa-tab-reminders" aria-selected={view === 'reminders'} className={`btn btn-sm ${view === 'reminders' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'reminders'; setView('reminders'); }}>Plan reminders</button>
-          <button role="tab" aria-selected={view === 'support'} className={`btn btn-sm ${view === 'support' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'support'; setView('support'); }}>Support tickets{summary?.kpis?.support?.value ? ` (${summary.kpis.support.value})` : ''}</button>
-          <button role="tab" aria-selected={view === 'demos'} className={`btn btn-sm ${view === 'demos' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { viewRef.current = 'demos'; setView('demos'); }}>Demo requests</button>
+        <div role="tablist" aria-label="Super Admin sections" className="sa-desktop-tabs sa-wide-only" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {SA_NAV.map(item => {
+            const cls = `btn btn-sm ${activeNavKey === item.key ? 'btn-primary' : 'btn-secondary'}`;
+            const common = { key: item.key, role: 'tab', 'aria-selected': activeNavKey === item.key, className: cls, onClick: () => selectNav(item.key) };
+            if (item.key === 'partners') return <button {...common} id="sa-tab-partners">{navLabel(item)}</button>;
+            if (item.key === 'payments') return <button {...common} id="sa-tab-payments">{navLabel(item)}</button>;
+            if (item.key === 'wallets') return <button {...common} id="sa-tab-wallets">{navLabel(item)}</button>;
+            if (item.key === 'messaging') return <button {...common} id="sa-tab-messaging">Messaging</button>;
+            return <button {...common} id={`sa-tab-${item.key}`}>{navLabel(item)}</button>;
+          })}
         </div>
+
+        {PLAN_VIEWS.includes(view) && (
+          <div id="sa-plans-subtabs" role="tablist" aria-label="Plans" className="sa-plans-subtabs">
+            {PLAN_SUBTABS.map(t => {
+              const cls = `btn ${view === t.view ? 'btn-primary' : 'btn-ghost'}`;
+              const common = { key: t.view, type: 'button', role: 'tab', 'aria-selected': view === t.view, className: cls, onClick: () => selectPlanSubtab(t.view) };
+              if (t.view === 'plans') return <button {...common} id="sa-tab-software-plans">{t.label}</button>;
+              if (t.view === 'library-plans') return <button {...common} id="sa-tab-library-plans">{t.label}</button>;
+              return <button {...common} id="sa-tab-reminders">{t.label}</button>;
+            })}
+          </div>
+        )}
 
         {view === 'collections' && (
           <CollectionDetails
