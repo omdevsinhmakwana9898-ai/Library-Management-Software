@@ -1,0 +1,783 @@
+/* Full-page Change Password (cp-) and My Software Plan / Subscription (sub-) views.
+   Mirrors the PR #52 My Profile design 1-for-1 with dedicated class prefixes so this
+   stylesheet never conflicts with my-profile.css. */
+
+.cp-page,
+.sub-page {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  background: #F3F5F8;
+  color: #0F172A;
+  color-scheme: light;
+}
+
+.cp-topbar,
+.sub-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.cp-topbar-inner,
+.sub-topbar-inner {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  min-height: 56px;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cp-back-btn,
+.sub-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #0F172A;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.cp-back-btn:hover,
+.sub-back-btn:hover {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+}
+
+.cp-topbar-title,
+.sub-topbar-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #0F172A;
+  line-height: 1.25;
+}
+
+.cp-body,
+.sub-body {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 20px 16px calc(44px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 22px;
+}
+
+.cp-subtitle,
+.sub-subtitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.cp-alert,
+.sub-alert {
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.cp-alert-error,
+.sub-alert-error {
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #B91C1C;
+}
+.cp-alert-notice,
+.sub-alert-notice {
+  background: #F0FDF4;
+  border: 1px solid #BBF7D0;
+  color: #15803D;
+}
+.sub-alert-warn {
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+}
+
+.cp-loading,
+.sub-loading {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 28px 20px;
+  text-align: center;
+  font-size: 14px;
+  color: #475569;
+}
+
+.cp-form,
+.sub-form {
+  display: grid;
+  gap: 22px;
+}
+
+.cp-card,
+.sub-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.sub-card-selected {
+  border-color: #2563EB;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+}
+
+.cp-card-header,
+.sub-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-card-title,
+.sub-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #0F172A;
+}
+
+.cp-grid-2,
+.sub-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  min-width: 0;
+}
+
+.sub-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .cp-body,
+  .sub-body {
+    padding: 24px 20px calc(48px + env(safe-area-inset-bottom));
+    gap: 24px;
+  }
+  .cp-card,
+  .sub-card {
+    padding: 24px;
+  }
+  .cp-grid-2,
+  .sub-grid-2 {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .sub-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.cp-field,
+.sub-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cp-label,
+.sub-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1E293B;
+  line-height: 1.3;
+}
+
+.cp-input-wrap {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.cp-input-wrap .cp-input {
+  padding-right: 48px;
+}
+
+.cp-eye-btn {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #334155;
+  cursor: pointer;
+}
+.cp-eye-btn:hover {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.cp-input,
+.sub-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #0F172A;
+  font-size: 15px;
+  font-family: inherit;
+  line-height: 1.4;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  outline: none;
+}
+.cp-input::placeholder,
+.sub-input::placeholder {
+  color: #64748B;
+}
+.cp-input:focus,
+.sub-input:focus {
+  border-color: #0F172A;
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
+}
+.cp-code-input {
+  letter-spacing: 0.3em;
+  font-weight: 600;
+}
+
+.cp-helper,
+.sub-helper {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #475569;
+}
+.sub-helper-warn {
+  color: #92400E;
+}
+
+.cp-sent {
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+  overflow-wrap: anywhere;
+}
+
+.cp-verify {
+  background: #F8FAFC;
+  border: 1px solid #CBD5E1;
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.cp-btn,
+.sub-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+.cp-btn:disabled,
+.sub-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cp-btn-sm,
+.sub-btn-sm {
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+.cp-btn-primary,
+.sub-btn-primary {
+  background: #0F172A;
+  color: #FFFFFF;
+  border-color: #0F172A;
+}
+.cp-btn-primary:hover:not(:disabled),
+.sub-btn-primary:hover:not(:disabled) {
+  background: #1E293B;
+}
+
+.cp-btn-secondary,
+.sub-btn-secondary {
+  background: #FFFFFF;
+  color: #0F172A;
+  border-color: #CBD5E1;
+}
+.cp-btn-secondary:hover:not(:disabled),
+.sub-btn-secondary:hover:not(:disabled) {
+  background: #F8FAFC;
+  border-color: #94A3B8;
+}
+
+.sub-btn-ghost {
+  background: #F8FAFC;
+  color: #334155;
+  border-color: #E2E8F0;
+}
+.sub-btn-ghost:hover:not(:disabled) {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.cp-btn-block,
+.sub-btn-block {
+  width: 100%;
+}
+
+.cp-form-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  padding-top: 4px;
+}
+@media (min-width: 640px) {
+  .cp-form-actions {
+    grid-template-columns: auto auto;
+    justify-content: flex-start;
+  }
+  .cp-form-actions .cp-btn {
+    min-width: 170px;
+  }
+}
+
+/* Password requirement checklist */
+.cp-rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.cp-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.4;
+}
+.cp-rule-ok {
+  color: #047857;
+  font-weight: 600;
+}
+.cp-rule-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid #CBD5E1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #FFFFFF;
+}
+.cp-rule-ok .cp-rule-dot {
+  background: #059669;
+  border-color: #059669;
+}
+
+/* Subscription / software plan pieces */
+.sub-eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #475569;
+}
+
+.sub-plan-name {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #0F172A;
+  overflow-wrap: anywhere;
+}
+
+.sub-price {
+  margin-top: 8px;
+  font-size: 24px;
+  font-weight: 800;
+  color: #0F172A;
+  line-height: 1.2;
+}
+.sub-price span {
+  font-size: 14px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.sub-meta {
+  font-size: 14px;
+  font-weight: 500;
+  color: #334155;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.sub-stat {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.sub-stat-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0F172A;
+  overflow-wrap: anywhere;
+}
+
+.sub-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #F1F5F9;
+  color: #1E293B;
+  border: 1px solid #E2E8F0;
+  text-transform: capitalize;
+}
+.sub-pill-active { background: #ECFDF5; color: #047857; border-color: #A7F3D0; }
+.sub-pill-trial { background: #EFF6FF; color: #1D4ED8; border-color: #BFDBFE; }
+.sub-pill-expired { background: #FEF2F2; color: #B91C1C; border-color: #FECACA; }
+.sub-pill-open { background: #FFFBEB; color: #92400E; border-color: #FDE68A; }
+.sub-pill-recommended { background: #EEF2FF; color: #4338CA; border-color: #C7D2FE; }
+
+.sub-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+@media (min-width: 640px) {
+  .sub-actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .sub-actions .sub-btn {
+    min-width: 150px;
+  }
+}
+
+.sub-segment {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  background: #F1F5F9;
+  border-radius: 12px;
+}
+.sub-segment-btn {
+  min-height: 40px;
+  padding: 6px 6px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sub-segment-btn[aria-pressed="true"] {
+  background: #0F172A;
+  color: #FFFFFF;
+  border-color: #0F172A;
+}
+
+.sub-plan-list {
+  display: grid;
+  gap: 14px;
+}
+.sub-plan-card {
+  text-align: left;
+  border-radius: 14px;
+  padding: 16px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #0F172A;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+.sub-plan-card[aria-pressed="true"],
+.sub-plan-card.sub-plan-card-selected {
+  border-color: #2563EB;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+}
+.sub-plan-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 15px;
+  color: #0F172A;
+}
+.sub-plan-card-head strong {
+  color: #0F172A;
+  font-weight: 700;
+}
+.sub-plan-price {
+  font-size: 22px;
+  font-weight: 800;
+  color: #0F172A;
+}
+.sub-link-btn {
+  justify-self: start;
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1D4ED8;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+.sub-features {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #334155;
+}
+.sub-radio-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.sub-radio-row input[type="radio"],
+.sub-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #0F172A;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.sub-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #1E293B;
+  cursor: pointer;
+}
+.sub-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: center;
+}
+
+.sub-offer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.sub-inset {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.sub-inset input[type="range"] {
+  width: 100%;
+  accent-color: #0F172A;
+}
+
+.sub-quote {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  color: #334155;
+}
+.sub-quote > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sub-quote > div > :last-child {
+  color: #0F172A;
+  text-align: right;
+}
+.sub-quote-total {
+  border-top: 1px solid #E2E8F0;
+  padding-top: 8px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.sub-history-list {
+  display: grid;
+  gap: 12px;
+}
+.sub-history-item {
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #334155;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.sub-history-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sub-history-amount {
+  font-size: 17px;
+  font-weight: 800;
+  color: #0F172A;
+}
+.sub-history-title {
+  font-weight: 700;
+  color: #0F172A;
+  font-size: 14px;
+}
+.sub-amounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+@media (min-width: 640px) {
+  .sub-amounts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.sub-amounts strong {
+  color: #0F172A;
+}
+.sub-history-item details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #1E293B;
+}
+.sub-history-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+@media (min-width: 480px) {
+  .sub-history-actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+.sub-section-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+/* Change password sits above the My Profile full-page view (z-index 1200) it can be opened from. */
+.cp-page { z-index: 1300; }
+.cp-shield {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+}
+.cp-shield-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0F172A;
+}
+.cp-page .cp-input,
+.sub-page .sub-input {
+  box-sizing: border-box;
+}
+
+/* Subscription page renders inside the padded profile sheet; cover it fully like My Profile. */
+.sub-page-fixed {
+  position: fixed;
+  inset: 0;
+  z-index: 1150;
+}
+.sub-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (min-width: 640px) {
+  .sub-usage-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.sub-danger-title { color: #B91C1C; }
+.sub-divider { border: 0; border-top: 1px solid #E2E8F0; margin: 0; }
+
+/* Two-option Monthly / Yearly toggle (class-based: global mobile CSS forces inline grid styles to one column). */
+.sub-segment.sub-segment-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

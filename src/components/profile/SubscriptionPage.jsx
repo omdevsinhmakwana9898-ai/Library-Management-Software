@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CreditCard, Wallet } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft, Check, CreditCard, Wallet } from 'lucide-react';
+import '../../auth/account-pages.css';
 import toast from 'react-hot-toast';
 import { api } from '../../utils/api';
 import { PAYMENT_NOT_READY_MESSAGE } from '../../utils/support';
@@ -16,12 +18,11 @@ const minorInr = (minor, currency = 'INR') => {
 
 const pillClass = (status) => {
   const key = String(status || '').toLowerCase();
-  if (key === 'active' || key === 'paid' || key === 'trialing') return 'os-pill os-pill-active';
-  if (key === 'trial') return 'os-pill os-pill-trial';
-  if (key === 'expired' || key === 'failed' || key === 'void' || key === 'cancelled') return 'os-pill os-pill-expired';
-  return 'os-pill os-pill-open';
+  if (key === 'active' || key === 'paid' || key === 'trialing') return 'sub-pill sub-pill-active';
+  if (key === 'trial') return 'sub-pill sub-pill-trial';
+  if (key === 'expired' || key === 'failed' || key === 'void' || key === 'cancelled' || key === 'locked') return 'sub-pill sub-pill-expired';
+  return 'sub-pill sub-pill-open';
 };
-
 export function SubscriptionPage({ onBack, onPaid, canPay = true, locked = false }) {
   const [summary, setSummary] = useState(null);
   const [history, setHistory] = useState(null);
@@ -142,82 +143,99 @@ export function SubscriptionPage({ onBack, onPaid, canPay = true, locked = false
     }
   };
 
-  return (
-    <div className="os-profile-inner">
-      <div className="os-profile-top">
-        <button type="button" className="os-back" onClick={onBack} aria-label="Back"><ArrowLeft size={18} /></button>
-        <h2>Subscription</h2>
-      </div>
-      {!canPay && locked && (
-        <div className="os-card os-card-pad">Your library's plan has expired. Ask the owner to renew.</div>
-      )}
-      {!canPay && !locked && (
-        <div className="os-card os-card-pad os-note">Only the library owner can renew or upgrade. You can still contact support from the profile menu.</div>
-      )}
-      {canPay && error && error !== PAYMENT_NOT_READY_MESSAGE && <div className="os-error" role="alert">{error}</div>}
-      {canPay && loading && <div className="os-card os-card-pad os-note">Loading your plan…</div>}
-      {canPay && !loading && !summary && !error && <div className="os-card os-card-pad os-note">No subscription on this library yet.</div>}
-      {canPay && !loading && summary && (
-        <section className="os-card os-card-pad">
-          <div className="os-plan-head">
-            <div>
-              <div className="os-note">Current plan</div>
-              <h3 style={{ margin: '4px 0 0', fontSize: 20 }}>{summary.planName || 'No plan'}</h3>
-              <div className="os-price">{inr(summary.price)}<span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-secondary)' }}> / {cycleLabel(summary.billingCycle)}</span></div>
-            </div>
-            {showsTrialOnSubscription() || (summary.status !== 'trial' && summary.status !== 'trialing')
-              ? <span className={pillClass(summary.status)}>{statusPillLabel(summary.status)}</span>
-              : null}
-          </div>
-          <p className="os-muted">{expiryText ? `Expires ${expiryText}` : 'No expiry date'} · {left} {left === 1 ? 'day' : 'days'} left</p>
-        </section>
-      )}
-      {expired && (
-        <div className="os-banner" role="status">
-          {expiryText ? `Your plan expired on ${expiryText}. Renew to unlock your library.` : 'Your plan has expired. Renew to unlock your library.'}
+  const page = (
+    <div className="sub-page sub-page-fixed" role="dialog" aria-modal="true" aria-label="My Software Plan">
+      <div className="sub-topbar">
+        <div className="sub-topbar-inner">
+          <button type="button" className="sub-back-btn" onClick={onBack} aria-label="Back"><ArrowLeft size={20} /></button>
+          <h2 className="sub-topbar-title">My Software Plan</h2>
         </div>
-      )}
-      {canPay && summary && (
-        <section className="os-card os-card-pad" style={{ display: 'grid', gap: 12 }}>
-          {billingNotReady && <div className="os-error" role="alert">{PAYMENT_NOT_READY_MESSAGE}</div>}
-          <div className="os-actions">
-            {expired && <button type="button" className="btn btn-primary" disabled={busy || billingNotReady} onClick={() => pay('renew')}>Renew</button>}
-            {open && (
-              <button type="button" className="btn btn-primary" disabled={busy || billingNotReady} onClick={() => pay('early')}>Renew early</button>
-            )}
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setUpgradeOpen(true)}>Choose a plan</button>
+      </div>
+      <div className="sub-body">
+        <p className="sub-subtitle">Your My Library OS software plan, renewals, upgrades and billing history.</p>
+        {!canPay && locked && (
+          <div className="sub-alert sub-alert-warn">Your library's plan has expired. Ask the owner to renew.</div>
+        )}
+        {!canPay && !locked && (
+          <div className="sub-card sub-helper">Only the library owner can renew or upgrade. You can still contact support from the profile menu.</div>
+        )}
+        {canPay && error && error !== PAYMENT_NOT_READY_MESSAGE && <div className="sub-alert sub-alert-error" role="alert">{error}</div>}
+        {canPay && loading && <div className="sub-loading">Loading your plan…</div>}
+        {canPay && !loading && !summary && !error && <div className="sub-card sub-helper">No subscription on this library yet.</div>}
+        {canPay && !loading && summary && (
+          <section className="sub-card">
+            <div className="sub-card-header" style={{ alignItems: 'flex-start' }}>
+              <div style={{ minWidth: 0 }}>
+                <div className="sub-eyebrow">Current plan</div>
+                <h3 className="sub-plan-name">{summary.planName || 'No plan'}</h3>
+                <div className="sub-price">{inr(summary.price)}<span> / {cycleLabel(summary.billingCycle)}</span></div>
+              </div>
+              {showsTrialOnSubscription() || (summary.status !== 'trial' && summary.status !== 'trialing')
+                ? <span className={pillClass(summary.locked ? 'locked' : summary.status)}>{summary.locked && summary.status !== 'expired' ? 'Locked' : statusPillLabel(summary.status)}</span>
+                : null}
+            </div>
+            <div className="sub-grid-2">
+              <div className="sub-stat">
+                <div className="sub-eyebrow">Billing cycle</div>
+                <div className="sub-stat-value" style={{ textTransform: 'capitalize' }}>{summary.billingCycle === 'year' ? 'Yearly' : summary.billingCycle === 'quarter' ? 'Every 3 months' : 'Monthly'}</div>
+              </div>
+              <div className="sub-stat">
+                <div className="sub-eyebrow">{expired ? 'Expired on' : 'Expires on'}</div>
+                <div className="sub-stat-value">{expiryText || 'No expiry date'}</div>
+                <div className="sub-helper">{left} {left === 1 ? 'day' : 'days'} left</div>
+              </div>
+            </div>
+          </section>
+        )}
+        {expired && (
+          <div className="sub-alert sub-alert-error" role="status">
+            {expiryText ? 'Your plan expired on ' + expiryText + '. Renew to unlock your library.' : 'Your plan has expired. Renew to unlock your library.'}
           </div>
-          {open && <p className="os-note">Renew early adds a new period after {expiryText || 'the current expiry'}.</p>}
-          {(
-            <PlanSelector
-              plans={plans}
-              planId={planId}
-              interval={interval}
-              onPlan={setPlanId}
-              onInterval={setInterval}
-              quote={quote}
-              busy={busy}
-              billingNotReady={billingNotReady}
-              onContinue={() => {
-                const currentInterval = summary?.billingCycle || 'month';
-                const same = planId === summary?.planId && interval === currentInterval;
-                if (same && open) pay('early');
-                else if (same) pay('renew');
-                else pay('upgrade');
-              }}
-            />
-          )}
-          <div className="os-card" style={{ boxShadow: 'none', border: '1px solid var(--border-light)' }}>
-            <div className="os-card-pad" style={{ display: 'grid', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}><Wallet size={16} /> Wallet</div>
-              <div className="os-note">Balance {inr(summary.walletBalance)}</div>
-              <label className="os-check">
+        )}
+        {canPay && summary && (
+          <section className="sub-card">
+            <div className="sub-card-header">
+              <h3 className="sub-card-title">Renew or change plan</h3>
+            </div>
+            {billingNotReady && <div className="sub-alert sub-alert-error" role="alert">{PAYMENT_NOT_READY_MESSAGE}</div>}
+            <div className="sub-actions">
+              {expired && <button type="button" className="sub-btn sub-btn-primary" disabled={busy || billingNotReady} onClick={() => pay('renew')}>Renew</button>}
+              {open && (
+                <button type="button" className="sub-btn sub-btn-primary" disabled={busy || billingNotReady} onClick={() => pay('early')}>Renew early</button>
+              )}
+              <button type="button" className="sub-btn sub-btn-secondary" disabled={busy} onClick={() => setUpgradeOpen(true)}>Choose a plan</button>
+            </div>
+            {open && <p className="sub-helper">Renew early adds a new period after {expiryText || 'the current expiry'}.</p>}
+            {(
+              <PlanSelector
+                plans={plans}
+                planId={planId}
+                currentPlanId={summary?.planId}
+                interval={interval}
+                onPlan={setPlanId}
+                onInterval={setInterval}
+                quote={quote}
+                busy={busy}
+                billingNotReady={billingNotReady}
+                onContinue={() => {
+                  const currentInterval = summary?.billingCycle || 'month';
+                  const same = planId === summary?.planId && interval === currentInterval;
+                  if (same && open) pay('early');
+                  else if (same) pay('renew');
+                  else pay('upgrade');
+                }}
+              />
+            )}
+            <div className="sub-inset">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: '#0F172A' }}><Wallet size={16} /> Wallet</div>
+              <div className="sub-helper">Balance {inr(summary.walletBalance)}</div>
+              <label className="sub-check">
                 <input type="checkbox" checked={useWallet} onChange={e => setUseWallet(e.target.checked)} />
                 Use wallet balance
               </label>
-              {quoteError && <div className="os-error">{quoteError}</div>}
+              {quoteError && <div className="sub-alert sub-alert-error">{quoteError}</div>}
               {quote && (
-                <div className="os-quote">
+                <div className="sub-quote">
                   <div><span>Change</span><strong style={{ textTransform: 'capitalize' }}>{quote.changeType}</strong></div>
                   {quote.durationQuote?.available && (
                     <>
@@ -226,84 +244,91 @@ export function SubscriptionPage({ onBack, onPaid, canPay = true, locked = false
                     </>
                   )}
                   <div><span>Tax</span><span>{minorInr(quote.taxMinor, quote.currency)}</span></div>
-                  <div><span>Total</span><span>{minorInr(quote.totalMinor, quote.currency)}</span></div>
+                  <div className="sub-quote-total"><span>Total</span><span>{minorInr(quote.totalMinor, quote.currency)}</span></div>
                   <div><span>Wallet applied</span><span>-{minorInr(quote.walletAppliedMinor, quote.currency)}</span></div>
                   <div><span>Pay now</span><strong>{minorInr(quote.gatewayDueMinor, quote.currency)}</strong></div>
                 </div>
               )}
             </div>
-          </div>
-        </section>
-      )}
-      {canPay && <section>
-        <h3 style={{ fontSize: 15, margin: '4px 0 8px' }}>History</h3>
-        {loading && <div className="os-note">Loading history…</div>}
-        {!loading && history && history.length === 0 && <div className="os-card os-card-pad os-note">No subscription history yet.</div>}
-        {!loading && history && history.length > 0 && (
-          <div className="os-history">
-            {history.map((item, i) => (
-              <article key={`${item.transactionDate || 't'}-${item.type}-${i}`} className="os-card">
-                <div className="os-history-top">
-                  <strong>{inr(item.amount)}</strong>
-                  <span className={pillClass(item.status)}>{item.status || '—'}</span>
-                </div>
-                <div style={{ fontWeight: 700, marginTop: 6 }}>{historyTypeLabel(item.type)}</div>
-                <div className="os-note">{item.plan || 'Plan'}</div>
-                <div className="os-note">{formatPlanDate(item.periodFrom) || '—'} – {formatPlanDate(item.periodTo) || '—'}</div>
-                <div className="os-note">Transaction {formatPlanDate(item.transactionDate) || '—'}</div>
-              </article>
-            ))}
-          </div>
+          </section>
         )}
-      </section>}
+        {canPay && <section className="sub-card">
+          <h3 className="sub-card-title">Billing history</h3>
+          {loading && <div className="sub-helper">Loading history…</div>}
+          {!loading && history && history.length === 0 && <div className="sub-helper">No subscription history yet.</div>}
+          {!loading && history && history.length > 0 && (
+            <div className="sub-history-list">
+              {history.map((item, i) => (
+                <article key={(item.transactionDate || 't') + '-' + item.type + '-' + i} className="sub-history-item">
+                  <div className="sub-history-top">
+                    <strong className="sub-history-amount">{inr(item.amount)}</strong>
+                    <span className={pillClass(item.status)}>{item.status || '—'}</span>
+                  </div>
+                  <div className="sub-history-title">{historyTypeLabel(item.type)}</div>
+                  <div className="sub-helper">{item.plan || 'Plan'}</div>
+                  <div className="sub-helper">{formatPlanDate(item.periodFrom) || '—'} – {formatPlanDate(item.periodTo) || '—'}</div>
+                  <div className="sub-helper">Transaction {formatPlanDate(item.transactionDate) || '—'}</div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>}
+      </div>
     </div>
   );
+  return typeof document === 'undefined' ? page : createPortal(page, document.body);
 }
 
-function PlanSelector({ plans, planId, interval, onPlan, onInterval, quote, busy, billingNotReady, onContinue }) {
+function PlanSelector({ plans, planId, currentPlanId, interval, onPlan, onInterval, quote, busy, billingNotReady, onContinue }) {
   const [openId, setOpenId] = useState('');
-  const inrMinor = (minor) => `₹${(Number(minor || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const inrMinor = (minor) => '₹' + (Number(minor || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
   return (
-    <div className="os-plan-pick">
-      <div role="group" aria-label="Billing duration" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+    <div className="sub-plan-list">
+      <div className="sub-eyebrow">Choose a plan</div>
+      <div className="sub-segment" role="group" aria-label="Billing duration">
         {DURATION_ROWS.map(([value, label]) => (
-          <button key={value} type="button" className={interval === value ? 'btn btn-primary' : 'btn btn-secondary'} aria-pressed={interval === value} onClick={() => onInterval(value)}>{label}</button>
+          <button key={value} type="button" className="sub-segment-btn" aria-pressed={interval === value} onClick={() => onInterval(value)}>{label}</button>
         ))}
       </div>
-      {plans.length === 0 && <div className="os-note">No plans are available.</div>}
+      {plans.length === 0 && <div className="sub-helper">No plans are available.</div>}
       {plans.map(plan => {
         const row = (plan.intervals || []).find(item => item.interval === interval && item.available);
         const lines = plan.highlights || [];
         const expanded = openId === plan.planId;
+        const selected = planId === plan.planId;
         return (
-          <div key={plan.planId} role="button" tabIndex={0} onClick={() => onPlan(plan.planId)} onKeyDown={e => { if (e.key === 'Enter') onPlan(plan.planId); }} aria-pressed={planId === plan.planId} style={{ textAlign: 'left', borderRadius: 12, padding: 12, border: planId === plan.planId ? '2px solid var(--brand-accent, #2563eb)' : '1px solid var(--border-light)', background: '#fff' }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div key={plan.planId} role="button" tabIndex={0} onClick={() => onPlan(plan.planId)} onKeyDown={e => { if (e.key === 'Enter') onPlan(plan.planId); }} aria-pressed={selected} className="sub-plan-card">
+            <div className="sub-plan-card-head">
               <CreditCard size={18} aria-hidden />
               <strong>{plan.name}</strong>
-              {plan.recommended ? <span style={{ fontSize: 11, fontWeight: 700 }}>Recommended</span> : null}
+              {plan.planId === currentPlanId ? <span className="sub-pill sub-pill-active">Current plan</span> : null}
+              {plan.recommended ? <span className="sub-pill sub-pill-recommended">Recommended</span> : null}
             </div>
             {row ? (
-              <div style={{ marginTop: 6 }}>
-                <div style={{ fontSize: 22, fontWeight: 800 }}>{inrMinor(row.finalMinor)}</div>
-                {row.savingMinor > 0 && <div className="os-note">Save {inrMinor(row.savingMinor)}</div>}
+              <div>
+                <div className="sub-plan-price">{inrMinor(row.finalMinor)}</div>
+                {row.savingMinor > 0 && <div className="sub-helper">Save {inrMinor(row.savingMinor)}</div>}
               </div>
-            ) : <div className="os-note">Not offered for this duration</div>}
-            <button
-              type="button"
-              style={{ display: 'inline-block', marginTop: 8, fontSize: 13, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
-              onClick={(e) => { e.stopPropagation(); setOpenId(expanded ? '' : plan.planId); }}
-            >
-              {expanded ? 'Hide what is included' : 'What is included'}
-            </button>
-            {expanded && (
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
-                {lines.map(line => <li key={line}>{line}</li>)}
+            ) : <div className="sub-helper">Not offered for this duration</div>}
+            {lines.length > 0 && (
+              <ul className="sub-features">
+                {lines.slice(0, expanded ? lines.length : 4).map(line => <li key={line}>{line}</li>)}
               </ul>
             )}
+            {lines.length > 4 && (
+              <button
+                type="button"
+                className="sub-link-btn"
+                onClick={(e) => { e.stopPropagation(); setOpenId(expanded ? '' : plan.planId); }}
+              >
+                {expanded ? 'Hide what is included' : 'What is included'}
+              </button>
+            )}
+            {selected && <div className="sub-helper" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1D4ED8', fontWeight: 600 }}><Check size={14} /> Selected</div>}
           </div>
         );
       })}
-      <button type="button" className="btn btn-primary" disabled={busy || !planId || billingNotReady} onClick={onContinue}>{busy ? 'Working…' : subscriptionCta(quote?.changeType)}</button>
+      <button type="button" className="sub-btn sub-btn-primary sub-btn-block" disabled={busy || !planId || billingNotReady} onClick={onContinue}>{busy ? 'Working…' : subscriptionCta(quote?.changeType)}</button>
     </div>
   );
 }
