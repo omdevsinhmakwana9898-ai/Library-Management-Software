@@ -8,7 +8,7 @@ import { Building2, Plus, Trash2, CheckCircle, Clock, Copy, Eye, FileText, Check
 import toast from 'react-hot-toast';
 import { deskGrowthMessage, countPlanDesks, syncDraftSeats } from '../utils/planLimitCopy';
 import { NumericInput } from './NumericInput';
-import { resolveConfigurationScope, matchesScope } from '../utils/scopeResolver';
+import { resolveConfigurationScope, matchesScope, getAllConfigurationScopes, planEffectiveSectionIds } from '../utils/scopeResolver';
 import { compileDurationPricing, defaultTiers, durationUnitForCycle, inferUnitPrice } from '../utils/pricingCalculator';
 import { cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle } from '../utils/billingCycle';
 import { PlanDurationFields } from './PlanDurationFields';
@@ -66,8 +66,14 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
   };
   
   const [draft, setDraft] = useState(getDraft());
-  const [step, setStep] = useState(draft?.step || 1);
-  const totalSteps = 8;
+  // Old drafts (8-step wizard) saved Documents as 7 and Review as 8; shift them by one.
+  const initialStep = (() => {
+    let s = Number(draft?.step) || 1;
+    if (draft && draft.wizardVersion !== 9 && s >= 7) s += 1;
+    return Math.min(Math.max(1, s), 9);
+  })();
+  const [step, setStep] = useState(initialStep);
+  const totalSteps = 9;
 
   // Wizard State
   const suggestedLibraryName = settings.name || library?.name || '';
@@ -159,6 +165,7 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
   const saveDraft = (currentStep = step, showToast = true) => {
     const draftData = {
       step: currentStep,
+      wizardVersion: 9,
       tempLibraryName,
       tempLogo,
       tempBranches,
@@ -326,6 +333,15 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
       }
     }
     if (step === 7) {
+      if (tempPlans.length === 0) return toast.error("Please configure at least one Fee Plan in Step 6.");
+      const empty = assignmentScopes
+        .filter(sc => sc.sectionId && !tempPlans.some(p => planEffectiveSectionIds(p, tempSections, tempBranches).includes(sc.sectionId)))
+        .map(sc => sc.displayName);
+      if (empty.length > 0) {
+        return toast.error('No fee plan assigned to: ' + empty.join(', ') + '. Tick at least one plan for each section, or tap "Assign all plans to all sections".', { duration: 6000 });
+      }
+    }
+    if (step === 8) {
       if (tempDocTypes.filter(d => d.active).length === 0) {
         return toast.error("Please activate at least one admission document type.");
       }
@@ -1016,16 +1032,19 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
 
   // --- Step 6: Fee Plans (Scope-Aware) ---
   const renderStep6 = () => {
-    const currentScopeSeatTypes = tempSeatTypes.filter(st => matchesScope(st, scope.resolvedBranchId, scope.resolvedSectionId));
-    const currentScopeShifts = tempShifts.filter(sh => matchesScope(sh, scope.resolvedBranchId, scope.resolvedSectionId));
-    const currentPlans = tempPlans.filter(p => matchesScope(p, scope.resolvedBranchId, scope.resolvedSectionId));
+    // Plans are created once at library level here; Step 7 assigns them to sections.
+    const currentScopeSeatTypes = tempSeatTypes;
+    const currentScopeShifts = tempShifts;
+    const currentPlans = tempPlans;
 
     return (
       <div>
-        {renderScopeBar(
-          "Step 6: Fee Plans & Duration Pricing",
-          "Fee plans define WHAT the student pays for the active scope. Plans link compatible Seat Types and Shifts with duration pricing."
-        )}
+        <div style={{ marginBottom: '20px' }}>
+          <h3 style={{ fontSize: '18px', fontWeight: 600, margin: 0 }}>Step 6: Fee Plans & Duration Pricing</h3>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '14px', margin: '4px 0 0 0' }}>
+            Create each fee plan once for the whole library (name, shifts, seat type and duration pricing). In the next step you simply tick which plans apply to each Branch → Section.
+          </p>
+        </div>
 
         {/* Plan Template Suggestions */}
         <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', flexWrap: 'wrap' }}>
@@ -1044,8 +1063,8 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
                       name: tpl.name,
                       seatTypeId: currentScopeSeatTypes[0]?.id || tempSeatTypes[0]?.id,
                       shiftIds: currentScopeShifts.map(s => s.id),
-                      branchId: scope.resolvedBranchId || undefined,
-                      sectionId: scope.resolvedSectionId || undefined,
+                      branchId: undefined,
+                      sectionId: undefined,
                       ...freshPlanPricing(normalizePlanBillingCycle(cycleConfig(settings))),
                       billingCycle: normalizePlanBillingCycle(cycleConfig(settings)),
                       active: true
@@ -1063,7 +1082,7 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {currentPlans.length === 0 ? (
             <div style={{ padding: '14px', background: '#f8fafc', borderRadius: '8px', border: '1px dashed var(--border-light)', fontSize: '13px', color: 'var(--text-secondary)' }}>
-              No Fee Plans configured for {scope.scopeDisplayName}. Click "+ Add Custom Plan" below.
+              No Fee Plans created yet. Click "+ Add Custom Plan" below.
             </div>
           ) : (
             currentPlans.map(p => {
@@ -1173,8 +1192,8 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
                 name: "New Fee Plan",
                 seatTypeId: currentScopeSeatTypes[0]?.id || tempSeatTypes[0]?.id,
                 shiftIds: currentScopeShifts.map(s => s.id),
-                branchId: scope.resolvedBranchId || undefined,
-                sectionId: scope.resolvedSectionId || undefined,
+                branchId: undefined,
+                sectionId: undefined,
                 ...freshPlanPricing(normalizePlanBillingCycle(cycleConfig(settings))),
                 billingCycle: normalizePlanBillingCycle(cycleConfig(settings)),
                 active: true
@@ -1188,11 +1207,182 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
     );
   };
 
-  // --- Step 7: Admission Documents ---
-  const renderStep7 = () => {
+  // --- Step 7: Assign Plans to Sections (Branch -> Section) ---
+  const assignmentScopes = getAllConfigurationScopes(tempBranches, tempSections).filter(sc => sc.sectionId || sc.branchId);
+  const allAssignmentSectionIds = assignmentScopes.filter(sc => sc.sectionId).map(sc => sc.sectionId);
+
+  const planShiftLabel = (p) => {
+    const names = (p.shiftIds || []).map(id => tempShifts.find(sh => sh.id === id)?.name).filter(Boolean);
+    return names.length ? names.join(', ') : 'No shift';
+  };
+  const planPriceLabel = (p) => {
+    const cycle = p.billingCycle?.mode ? effectiveCycleConfig(settings, p) : cycleConfig(settings);
+    const unit = durationUnitForCycle(cycle.mode);
+    const price = inferUnitPrice(p, unit);
+    return (price || price === 0) ? ('₹' + Number(price).toLocaleString('en-IN') + '/' + unit) : '';
+  };
+
+  const isPlanInScope = (p, sc) => {
+    if (sc.sectionId) return planEffectiveSectionIds(p, tempSections, tempBranches).includes(sc.sectionId);
+    return matchesScope(p, sc.branchId, null, tempSections);
+  };
+
+  // Sections a plan is effectively available in (explicit list, else legacy scope).
+  const explicitIds = (p) => planEffectiveSectionIds(p, tempSections, tempBranches);
+
+  const togglePlanInSection = (planId, sectionId) => {
+    setTempPlans(prev => prev.map(p => {
+      if (p.id !== planId) return p;
+      const ids = explicitIds(p);
+      const next = ids.includes(sectionId) ? ids.filter(id => id !== sectionId) : [...ids, sectionId];
+      return { ...p, sectionIds: Array.from(new Set(next)), branchId: undefined, sectionId: undefined };
+    }));
+  };
+
+  const setSectionPlans = (sectionId, on) => {
+    setTempPlans(prev => prev.map(p => {
+      const ids = explicitIds(p).filter(id => id !== sectionId);
+      return { ...p, sectionIds: on ? [...ids, sectionId] : ids, branchId: undefined, sectionId: undefined };
+    }));
+  };
+
+  const assignAllPlansToAllSections = () => {
+    setTempPlans(prev => prev.map(p => ({ ...p, sectionIds: [...allAssignmentSectionIds], branchId: undefined, sectionId: undefined })));
+    toast.success('All plans assigned to all sections.');
+  };
+
+  // Entering Step 7: newly created library-wide plans (no scope, no sectionIds yet)
+  // default to selected in every section. Legacy section/branch-scoped plans keep their scope.
+  useEffect(() => {
+    if (step !== 7 || allAssignmentSectionIds.length === 0) return;
+    setTempPlans(prev => {
+      let changed = false;
+      const next = prev.map(p => {
+        if (Array.isArray(p.sectionIds)) return p;
+        const scoped = (p.sectionId && p.sectionId !== 'all') || (p.branchId && p.branchId !== 'all');
+        if (scoped) return p;
+        changed = true;
+        return { ...p, sectionIds: [...allAssignmentSectionIds] };
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, tempPlans.length]);
+
+  const renderStep7Assign = () => {
+    const branchGroups = [];
+    assignmentScopes.forEach(sc => {
+      const key = sc.branchId || '__lib';
+      let g = branchGroups.find(x => x.key === key);
+      if (!g) { g = { key, name: sc.branch ? (sc.branch.name || 'Branch') : null, scopes: [] }; branchGroups.push(g); }
+      g.scopes.push(sc);
+    });
+
+    const smallBtn = { fontSize: '12px', padding: '5px 10px', minHeight: '32px' };
+
+    return (
+      <div style={{ minWidth: 0 }}>
+        <div style={{ marginBottom: '16px' }}>
+          <h3 style={{ fontSize: '18px', fontWeight: 600, margin: 0 }}>Step 7: Assign Plans to Sections</h3>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '14px', margin: '4px 0 0 0' }}>
+            For each Branch → Section, tick the fee plans students can buy there. New plans start selected everywhere.
+          </p>
+        </div>
+
+        {tempPlans.length === 0 ? (
+          <div style={{ padding: '14px', background: '#fffbeb', borderRadius: '8px', border: '1px solid #fde68a', fontSize: '13px', color: '#92400e' }}>
+            No fee plans yet. Go back to Step 6 and create at least one plan.
+          </div>
+        ) : assignmentScopes.length === 0 ? (
+          <div style={{ padding: '14px', background: '#f8fafc', borderRadius: '8px', border: '1px dashed var(--border-light)', fontSize: '13px', color: 'var(--text-secondary)' }}>
+            Your library has no branches or sections, so all {tempPlans.length} fee plans apply to the whole library.
+          </div>
+        ) : (
+          <>
+            {allAssignmentSectionIds.length > 0 && (
+              <button type="button" className="btn btn-secondary" style={{ ...smallBtn, marginBottom: '16px', width: '100%', justifyContent: 'center' }} onClick={assignAllPlansToAllSections}>
+                <CheckCircle2 size={14} /> Assign all plans to all sections
+              </button>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+              {branchGroups.map(g => (
+                <div key={g.key} style={{ minWidth: 0 }}>
+                  {g.name && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '8px' }}>
+                      <Building2 size={15} color="var(--brand-primary)" /> {g.name}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {g.scopes.map(sc => {
+                      const assigned = tempPlans.filter(p => isPlanInScope(p, sc));
+                      const isSection = Boolean(sc.sectionId);
+                      return (
+                        <div key={sc.scopeKey} style={{ background: '#fff', border: '1px solid ' + (assigned.length === 0 ? '#fca5a5' : 'var(--border-light)'), borderRadius: '10px', padding: '12px', minWidth: 0 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '14px', fontWeight: 700, overflowWrap: 'anywhere' }}>{isSection ? (sc.section?.name || 'Section') : (sc.branch?.name || 'Branch')}</div>
+                              <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{assigned.length} of {tempPlans.length} plans assigned</div>
+                            </div>
+                            {isSection && (
+                              <div style={{ display: 'flex', gap: '6px' }}>
+                                <button type="button" className="btn btn-ghost" style={{ ...smallBtn, border: '1px solid var(--border-light)' }} onClick={() => setSectionPlans(sc.sectionId, true)}>Select all</button>
+                                <button type="button" className="btn btn-ghost" style={{ ...smallBtn, border: '1px solid var(--border-light)' }} onClick={() => setSectionPlans(sc.sectionId, false)}>Clear</button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))', gap: '8px' }}>
+                            {tempPlans.map(p => {
+                              const on = isPlanInScope(p, sc);
+                              return (
+                                <label key={p.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '10px', borderRadius: '8px', cursor: isSection ? 'pointer' : 'default', border: '1px solid ' + (on ? '#93c5fd' : 'var(--border-light)'), background: on ? '#eff6ff' : '#f8fafc', minWidth: 0 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={on}
+                                    disabled={!isSection}
+                                    onChange={() => isSection && togglePlanInSection(p.id, sc.sectionId)}
+                                    style={{ width: '18px', height: '18px', marginTop: '1px', flexShrink: 0, cursor: 'pointer' }}
+                                  />
+                                  <span style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: 1 }}>
+                                    <span style={{ fontSize: '13px', fontWeight: 600, overflowWrap: 'anywhere' }}>{p.name || 'Untitled plan'}</span>
+                                    <span style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                                      <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '999px', background: '#e0e7ff', color: '#3730a3', overflowWrap: 'anywhere' }}>
+                                        <Clock size={9} style={{ verticalAlign: '-1px', marginRight: '3px' }} />{planShiftLabel(p)}
+                                      </span>
+                                      {planPriceLabel(p) && (
+                                        <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '999px', background: '#dcfce7', color: '#166534' }}>{planPriceLabel(p)}</span>
+                                      )}
+                                    </span>
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+
+                          {assigned.length === 0 && (
+                            <div style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '6px', background: '#fef2f2', color: '#b91c1c', fontSize: '12px' }}>
+                              ⚠ No plans assigned to this {isSection ? 'section' : 'branch'}. {isSection ? 'Tap "Select all" or tick at least one plan so students can be admitted here.' : 'No plan covers this branch yet.'}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  // --- Step 8: Admission Documents ---
+  const renderStep8Docs = () => {
     return (
       <div>
-        <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Step 7: Admission Document Settings</h3>
+        <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Step 8: Admission Document Settings</h3>
         <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginBottom: '20px' }}>
           Configure required ID proofs and verification policies. You can set individual requirements (Required at Admission, Can Be Submitted Later, or Not Required).
         </p>
@@ -1284,11 +1474,11 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
     );
   };
 
-  // --- Step 8: Final Review & Finish Setup ---
-  const renderStep8 = () => {
+  // --- Step 9: Final Review & Finish Setup ---
+  const renderStep9Review = () => {
     return (
       <div>
-        <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Step 8: Final Review & Confirmation</h3>
+        <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Step 9: Final Review & Confirmation</h3>
         <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginBottom: '20px' }}>
           Review your library hierarchy and configurations before finalizing. All records remain fully editable post-setup.
         </p>
@@ -1325,6 +1515,33 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
               {tempPlans.map(p => p.name).filter(Boolean).join(', ')}
             </div>
           </div>
+        </div>
+
+        <div style={{ background: '#fff', border: '1px solid var(--border-light)', borderRadius: '8px', padding: '14px', marginBottom: '20px', minWidth: 0 }}>
+          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '10px' }}>SECTION PLAN ASSIGNMENTS</div>
+          {assignmentScopes.length === 0 ? (
+            <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>No branches or sections — all plans apply to the whole library.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {assignmentScopes.map(sc => {
+                const assigned = tempPlans.filter(p => isPlanInScope(p, sc));
+                return (
+                  <div key={sc.scopeKey} style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px', borderRadius: '8px', background: '#f8fafc', border: '1px solid ' + (assigned.length === 0 ? '#fca5a5' : 'var(--border-light)'), minWidth: 0 }}>
+                    <div style={{ fontSize: '13px', fontWeight: 700, overflowWrap: 'anywhere' }}>{sc.displayName}</div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {assigned.length === 0 ? (
+                        <span style={{ fontSize: '12px', color: '#b91c1c' }}>⚠ No plans assigned</span>
+                      ) : assigned.map(p => (
+                        <span key={p.id} style={{ fontSize: '11px', fontWeight: 600, padding: '3px 8px', borderRadius: '999px', background: '#eff6ff', color: 'var(--brand-primary)', border: '1px solid #bfdbfe', overflowWrap: 'anywhere' }}>
+                          {p.name}{planPriceLabel(p) ? ' · ' + planPriceLabel(p) : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div style={{ padding: '12px 16px', background: '#ecfdf5', borderRadius: '8px', border: '1px solid #a7f3d0', display: 'flex', alignItems: 'center', gap: '8px', color: '#065f46' }}>
@@ -1385,8 +1602,9 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
               { s: 4, label: "Seat Map" },
               { s: 5, label: "Shifts" },
               { s: 6, label: "Fee Plans" },
-              { s: 7, label: "Documents" },
-              { s: 8, label: "Review" }
+              { s: 7, label: "Assign Plans" },
+              { s: 8, label: "Documents" },
+              { s: 9, label: "Review" }
             ].map(item => (
               <div key={item.s} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', minWidth: '60px' }}>
                 <div style={{ 
@@ -1410,8 +1628,9 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
             {step === 4 && renderStep4()}
             {step === 5 && renderStep5()}
             {step === 6 && renderStep6()}
-            {step === 7 && renderStep7()}
-            {step === 8 && renderStep8()}
+            {step === 7 && renderStep7Assign()}
+            {step === 8 && renderStep8Docs()}
+            {step === 9 && renderStep9Review()}
           </div>
 
           {/* Footer Actions */}

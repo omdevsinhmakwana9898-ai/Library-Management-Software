@@ -93,7 +93,7 @@ export function resolveConfigurationScope({
 /**
  * Helper: Check if an entity (SeatType, Seat, Shift, Plan) matches the resolved scope
  */
-export function matchesScope(item, resolvedBranchId, resolvedSectionId) {
+export function matchesScope(item, resolvedBranchId, resolvedSectionId, sections) {
   if (!item) return false;
 
   // Branch check:
@@ -120,7 +120,46 @@ export function matchesScope(item, resolvedBranchId, resolvedSectionId) {
     }
   }
 
+  // Section plan assignments (Setup Wizard Step 7): when a plan stores an explicit
+  // sectionIds array, it decides section membership. Plans without it (legacy live
+  // libraries) keep the branchId/sectionId behaviour above unchanged.
+  if (Array.isArray(item.sectionIds)) {
+    const assigned = item.sectionIds.map(String);
+    if (resolvedSectionId && resolvedSectionId !== 'all') {
+      return assigned.includes(String(resolvedSectionId));
+    }
+    if (resolvedBranchId && resolvedBranchId !== 'all' && Array.isArray(sections)) {
+      const branchSectionIds = sections.filter(sec => sec && sec.branchId === resolvedBranchId).map(sec => String(sec.id));
+      if (branchSectionIds.length > 0) return branchSectionIds.some(id => assigned.includes(id));
+    }
+  }
+
   return true;
+}
+
+/**
+ * Does a fee plan apply to a given section (admission / renewal / pickers)?
+ * - plan.sectionIds is an array  -> explicit assignment from Setup Wizard Step 7.
+ * - otherwise (legacy)          -> existing plan.sectionId rule.
+ */
+export function planAppliesToSection(plan, sectionId) {
+  if (!plan) return false;
+  if (!sectionId || sectionId === 'all') return true;
+  if (Array.isArray(plan.sectionIds)) return plan.sectionIds.map(String).includes(String(sectionId));
+  if (plan.sectionId && plan.sectionId !== 'all' && plan.sectionId !== sectionId) return false;
+  return true;
+}
+
+/** Sections a plan is effectively available in (explicit list, else legacy scope rule). */
+export function planEffectiveSectionIds(plan, sections = [], branches = []) {
+  return (sections || [])
+    .filter(sec => sec && sec.id)
+    .filter(sec => {
+      if (Array.isArray(plan?.sectionIds)) return plan.sectionIds.map(String).includes(String(sec.id));
+      const branchId = branches && branches.length > 0 ? (sec.branchId || null) : null;
+      return matchesScope(plan, branchId, sec.id);
+    })
+    .map(sec => sec.id);
 }
 
 /**

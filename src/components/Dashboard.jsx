@@ -153,7 +153,7 @@ export const Dashboard = ({
                 ⚙ Start Library Setup
               </h3>
               <p style={{ fontSize: '13px', color: '#1e3a8a', margin: '3px 0 0 0' }}>
-                Your library setup has not been initialized. Launch the 8-step wizard to configure branches, seat types, shifts, and fee plans.
+                Your library setup has not been initialized. Launch the 9-step wizard to configure branches, seat types, shifts, and fee plans.
               </p>
             </div>
           </div>

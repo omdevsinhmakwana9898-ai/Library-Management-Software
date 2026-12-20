@@ -17,6 +17,7 @@ import { paymentProofRefs, paymentProofModeOf, paymentProofsMissing, PAYMENT_PRO
 import { previewIdSeries } from '../utils/idSeries.js';
 import { useAuth } from '../auth/AuthContext';
 import { scopedStorage, canSeedServer } from '../utils/tenantCache';
+import { planAppliesToSection } from '../utils/scopeResolver';
 // Issue #2: all cache reads/writes in this file go to the current library's own namespace.
 const localStorage = scopedStorage;
 
@@ -1327,7 +1328,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       if (!p.active) return false;
       if (libId && p.libraryId && p.libraryId !== libId) return false;
       if (branchId && branchId !== 'all' && p.branchId && p.branchId !== 'all' && p.branchId !== branchId) return false;
-      if (sectionId && sectionId !== 'all' && p.sectionId && p.sectionId !== 'all' && p.sectionId !== sectionId) return false;
+      if (!planAppliesToSection(p, sectionId)) return false;
       // Requirement #9: "Seat: Any" must NOT bypass seat type relationship. Every plan must explicitly match a valid seat type!
       if (!p.seatTypeId) return false;
       if (seatTypeId && p.seatTypeId !== seatTypeId && !areSeatTypesEquivalent(seatTypes, p.seatTypeId, seatTypeId)) return false;
@@ -1552,6 +1553,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         id: newPlanId,
         branchId: newBranchId,
         sectionId: p.sectionId ? sectionMap[p.sectionId] : undefined,
+        ...(Array.isArray(p.sectionIds) ? { sectionIds: p.sectionIds.map(id => sectionMap[id] || id) } : {}),
         seatTypeId: p.seatTypeId ? seatTypeMap[p.seatTypeId] : undefined,
         shiftIds: remappedShiftIds,
         libraryId: settings.libraryId
@@ -1793,7 +1795,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         alert(`Configuration Conflict: Plan "${plan.name}" does not belong to the selected branch.`);
         return null;
       }
-      if (plan.sectionId && plan.sectionId !== 'all' && studentData.sectionId && studentData.sectionId !== 'all' && plan.sectionId !== studentData.sectionId) {
+      if (studentData.sectionId && studentData.sectionId !== 'all' && !planAppliesToSection(plan, studentData.sectionId)) {
         alert(`Configuration Conflict: Plan "${plan.name}" does not belong to the selected section.`);
         return null;
       }
@@ -2800,7 +2802,9 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         targetBranchId = eligibleBranches.length > 0 ? eligibleBranches[i % eligibleBranches.length].id : 'all';
       }
 
-      const targetSectionId = plan.sectionId && plan.sectionId !== 'all' ? plan.sectionId : (sections[0]?.id || undefined);
+      const targetSectionId = Array.isArray(plan.sectionIds)
+        ? (plan.sectionIds.find(id => sections.some(sec => sec.id === id)) || sections[0]?.id || undefined)
+        : (plan.sectionId && plan.sectionId !== 'all' ? plan.sectionId : (sections[0]?.id || undefined));
       const st = seatTypes.find(t => t.id === plan.seatTypeId);
 
       if (!st) {

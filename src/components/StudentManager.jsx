@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLibrary } from '../context/LibraryContext';
+import { planAppliesToSection } from '../utils/scopeResolver';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -2049,6 +2050,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                 const validRenewalPlans = plans.filter(p => 
                   p.active !== false &&
                   (!p.branchId || p.branchId === 'all' || p.branchId === selectedStudent.branchId) &&
+                  (!Array.isArray(p.sectionIds) || planAppliesToSection(p, selectedStudent.sectionId)) &&
                   (!p.seatTypeId || p.seatTypeId === selectedStudent.seatTypeId || areSeatTypesEquivalent(seatTypes, p.seatTypeId, selectedStudent.seatTypeId))
                 );
 
