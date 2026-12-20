@@ -3,7 +3,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, teardown, call, ctx } from './helpers.js';
 import { Library, models, Settings } from '../src/models.js';
-import { Enquiry } from '../src/enquiry.js';
+import { buildPublicSeatSections, Enquiry } from '../src/enquiry.js';
 import { SoftwarePlan } from '../src/plans.js';
 import { resetRateLimits } from '../src/accounts.js';
 
@@ -280,4 +280,120 @@ test('plan toggle off hides plans and does not require a plan; plan on accepts a
     body: { name: 'Bad Plan', mobile: '9876500999', gender: 'other', preferredPlan: 'not-a-plan' },
   });
   assert.equal(bad.status, 400);
+});
+
+test('buildPublicSeatSections returns anonymized vacant/occupied seats with zero student PII', () => {
+  const sections = buildPublicSeatSections({
+    branches: [{ id: 'b1', name: 'Main Branch' }],
+    sections: [
+      { id: 'sec-a', name: 'Section A', branchId: 'b1' },
+      { id: 'sec-empty', name: 'Empty Section', branchId: 'b1' },
+    ],
+    seats: [
+      { id: 'seat-2', name: 'A2', sectionId: 'sec-a', branchId: 'b1', seatTypeId: 'st1' },
+      { id: 'seat-1', name: 'A1', sectionId: 'sec-a', branchId: 'b1', seatTypeId: 'st1' },
+      { id: 'seat-10', name: 'A10', sectionId: 'sec-a', branchId: 'b1', seatTypeId: 'st1', isMaintenance: true },
+    ],
+    students: [
+      { id: 'stu-1', name: 'Secret Student', phone: '9999999999', fees: 1500, seatNo: 'A1', sectionId: 'sec-a', branchId: 'b1', status: 'Active', expiryDate: '2099-01-01' },
+      { id: 'stu-2', name: 'Left Student', phone: '8888888888', seatNo: 'A2', sectionId: 'sec-a', branchId: 'b1', status: 'Cancelled', expiryDate: '2020-01-01' },
+    ],
+    today: '2026-12-20',
+  });
+
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].id, 'sec-a');
+  assert.equal(sections[0].branchName, 'Main Branch');
+  assert.deepEqual(sections[0].seats, [
+    { id: 'seat-1', name: 'A1', seatTypeId: 'st1', status: 'occupied' },
+    { id: 'seat-2', name: 'A2', seatTypeId: 'st1', status: 'vacant' },
+    { id: 'seat-10', name: 'A10', seatTypeId: 'st1', status: 'occupied' },
+  ]);
+  const serialized = JSON.stringify(sections);
+  assert.equal(serialized.includes('Secret Student'), false);
+  assert.equal(serialized.includes('9999999999'), false);
+  assert.equal(serialized.includes('1500'), false);
+});
+
+test('public enquiry hides seats when toggle is off and saves preferred vacant seat without booking when on', async () => {
+  const link = await linkOf(ctx.tokens.b);
+  assert.equal((await call('POST', '/api/branches', { token: ctx.tokens.b, body: { id: 'br-seat', name: 'North' } })).status, 201);
+  assert.equal((await call('POST', '/api/sections', { token: ctx.tokens.b, body: { id: 'sec-seat', name: 'Quiet Hall', branchId: 'br-seat' } })).status, 201);
+  assert.equal((await call('POST', '/api/seats', { token: ctx.tokens.b, body: { id: 'st-1', name: '1', branchId: 'br-seat', sectionId: 'sec-seat', seatTypeId: 'fixed' } })).status, 201);
+  assert.equal((await call('POST', '/api/seats', { token: ctx.tokens.b, body: { id: 'st-2', name: '2', branchId: 'br-seat', sectionId: 'sec-seat', seatTypeId: 'fixed' } })).status, 201);
+  assert.equal((await call('POST', '/api/students', {
+    token: ctx.tokens.b,
+    body: { id: 'stu-occ', name: 'Private Occupant', phone: '9111122222', branchId: 'br-seat', sectionId: 'sec-seat', seatNo: '1', status: 'Active', expiryDate: '2099-01-01' },
+  })).status, 201);
+
+  // Toggle OFF by default
+  const pubOff = await call('GET', `/api/public/enquiry/${link.token}`);
+  assert.equal(pubOff.status, 200);
+  assert.equal(pubOff.body.enquiryForm.showVacantSeats, false);
+  assert.deepEqual(pubOff.body.seatSections, []);
+
+  // Enable toggle
+  await Settings.findOneAndUpdate(
+    { tenantId: 'lib-b' },
+    { $set: { 'enquiryForm.showVacantSeats': true } },
+    { upsert: true },
+  );
+
+  const pubOn = await call('GET', `/api/public/enquiry/${link.token}`);
+  assert.equal(pubOn.status, 200);
+  assert.equal(pubOn.body.enquiryForm.showVacantSeats, true);
+  assert.equal(pubOn.body.seatSections.length, 1);
+  assert.equal(pubOn.body.seatSections[0].name, 'Quiet Hall');
+  assert.deepEqual(pubOn.body.seatSections[0].seats, [
+    { id: 'st-1', name: '1', seatTypeId: 'fixed', status: 'occupied' },
+    { id: 'st-2', name: '2', seatTypeId: 'fixed', status: 'vacant' },
+  ]);
+  assert.equal(JSON.stringify(pubOn.body).includes('Private Occupant'), false);
+  assert.equal(JSON.stringify(pubOn.body).includes('9111122222'), false);
+
+  // Occupied seat rejected
+  const occRes = await call('POST', `/api/public/enquiry/${link.token}`, {
+    body: {
+      name: 'Blocked Applicant',
+      mobile: '9876500001',
+      gender: 'male',
+      branchId: 'br-seat',
+      sectionId: 'sec-seat',
+      preferredSectionId: 'sec-seat',
+      preferredSeatId: 'st-1',
+      preferredSeatNo: '1',
+    },
+  });
+  assert.equal(occRes.status, 400);
+
+  // Vacant seat accepted as preference only — seat remains vacant and student count unchanged
+  const studentsBefore = await models.students.countDocuments({ tenantId: 'lib-b' });
+  const okRes = await call('POST', `/api/public/enquiry/${link.token}`, {
+    body: {
+      name: 'Kiran Patel',
+      mobile: '9876500002',
+      gender: 'female',
+      branchId: 'br-seat',
+      sectionId: 'sec-seat',
+      preferredSectionId: 'sec-seat',
+      preferredSectionName: 'Quiet Hall',
+      preferredSeatId: 'st-2',
+      preferredSeatNo: '2',
+    },
+  });
+  assert.equal(okRes.status, 201, JSON.stringify(okRes.body));
+  assert.equal(await models.students.countDocuments({ tenantId: 'lib-b' }), studentsBefore);
+
+  // Seat 2 is STILL vacant on subsequent GET
+  const pubAfter = await call('GET', `/api/public/enquiry/${link.token}`);
+  assert.equal(pubAfter.body.seatSections[0].seats.find(s => s.id === 'st-2').status, 'vacant');
+
+  // Waiting list returns preferred seat metadata
+  const list = await call('GET', '/api/enquiries', { token: ctx.tokens.b });
+  const saved = list.body.items.find(i => i.name === 'Kiran Patel');
+  assert.ok(saved);
+  assert.equal(saved.preferredSectionId, 'sec-seat');
+  assert.equal(saved.preferredSectionName, 'Quiet Hall');
+  assert.equal(saved.preferredSeatId, 'st-2');
+  assert.equal(saved.preferredSeatNo, '2');
 });

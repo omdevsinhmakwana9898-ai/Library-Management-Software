@@ -32,12 +32,30 @@ export function WaitingList({ onAdmit }) {
     return () => window.removeEventListener('libos:enquiries-changed', onChanged);
   }, []);
 
+  const formatPreferredSeatLabel = (item) => {
+    const secName = String(item.preferredSectionName || '').trim();
+    const seatRaw = String(item.preferredSeatNo || '').trim();
+    if (!secName && !seatRaw) return '';
+    const seatText = seatRaw ? (/^seat\b/i.test(seatRaw) ? seatRaw : `Seat ${seatRaw}`) : '';
+    if (secName && seatText) return `${secName} · ${seatText}`;
+    return secName || seatText;
+  };
+
   const admit = (item) => {
+    const targetSectionId = item.preferredSectionId || item.sectionId || '';
     onAdmit?.({
       name: item.name,
       phone: normalizeIndianMobile(item.mobile),
       email: item.email || '',
       enquiryId: item.id,
+      branchId: item.branchId || '',
+      sectionId: targetSectionId,
+      preferredSectionId: targetSectionId,
+      preferredSectionName: item.preferredSectionName || '',
+      preferredSeatId: item.preferredSeatId || '',
+      preferredSeatNo: item.preferredSeatNo || '',
+      seatNo: item.preferredSeatNo || '',
+      planId: item.preferredPlan || '',
     });
   };
 
@@ -75,6 +93,11 @@ export function WaitingList({ onAdmit }) {
             <span style={{ fontSize: 12, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>{timeAgo(item.createdAt)}</span>
           </div>
           <div style={{ fontSize: 14 }}>{formatIndianMobile(item.mobile)}</div>
+          {formatPreferredSeatLabel(item) && (
+            <div data-testid="enquiry-preferred-seat-badge" style={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 6, padding: '4px 10px', borderRadius: 999, background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: 12, fontWeight: 600 }}>
+              Preferred: {formatPreferredSeatLabel(item)}
+            </div>
+          )}
           {item.preferred && <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Preferred: {item.preferred}</div>}
           {item.message && <p style={{ margin: 0, fontSize: 14 }}>{item.message}</p>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>

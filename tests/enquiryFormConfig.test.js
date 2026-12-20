@@ -4,6 +4,7 @@ import {
   ENQUIRY_CORE_ORDER,
   normalizeEnquiryForm,
   planChoiceOptions,
+  publicEnquiryFormPayload,
   resolveEnquiryForm,
 } from '../src/utils/enquiryFormConfig.js';
 
@@ -55,4 +56,20 @@ test('planChoiceOptions ignores software SaaS plans', () => {
     { name: '' },
   ]);
   assert.deepEqual(list, [{ id: 'p1', name: 'Full Day', price: 999 }]);
+});
+
+test('showVacantSeats defaults to false and flows through resolveEnquiryForm and publicEnquiryFormPayload', () => {
+  const def = normalizeEnquiryForm(undefined);
+  assert.equal(def.showVacantSeats, false);
+
+  const fromAlias = normalizeEnquiryForm({ showSeatAvailability: true });
+  assert.equal(fromAlias.showVacantSeats, true);
+
+  const resolvedOff = resolveEnquiryForm({}, { branches: [], sections: [] });
+  assert.equal(resolvedOff.showVacantSeats, false);
+  assert.equal(publicEnquiryFormPayload(resolvedOff).showVacantSeats, false);
+
+  const resolvedOn = resolveEnquiryForm({ enquiryForm: { showVacantSeats: true } }, { branches: [], sections: [] });
+  assert.equal(resolvedOn.showVacantSeats, true);
+  assert.equal(publicEnquiryFormPayload(resolvedOn).showVacantSeats, true);
 });

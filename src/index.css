@@ -1039,6 +1039,11 @@ body {
   .seat-grid {
     grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)) !important;
   }
+  .enquiry-seat-grid {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
   .compact-grid {
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)) !important;
   }

@@ -132,6 +132,20 @@ export function EnquiryFormCard() {
               </label>
             </span>
           </label>
+
+          <label data-testid="enquiry-vacant-seats-toggle" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: 12, border: '1px solid var(--border-light)', borderRadius: 10 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(form.showVacantSeats)}
+              onChange={(e) => setForm((p) => ({ ...p, showVacantSeats: e.target.checked }))}
+            />
+            <span>
+              <strong>Show vacant seats by section</strong>
+              <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)' }}>
+                Let visitors pick a section and select a preferred vacant seat. Submitting an enquiry does not book or hold the seat; you confirm it in the Admit flow.
+              </span>
+            </span>
+          </label>
         </div>
 
         <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', marginBottom: 16 }}>

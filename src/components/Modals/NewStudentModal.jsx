@@ -36,7 +36,7 @@ import { getCanonicalSeatTypes, areSeatTypesEquivalent } from '../../utils/seatT
 
 export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPayload, onAdmitted }) => {
   const { 
-    settings, branches, sections, plans, shifts, seatTypes, addStudent, students, archivedStudents, 
+    settings, branches, sections, seats, plans, shifts, seatTypes, addStudent, students, archivedStudents, 
     todayStr, getAvailableEligibleSeats, canAdmitStudent, addToWaitingList, getMatchingPlans, getUnsyncedShifts, getUnsyncedPlans,
     currentStaff, lockedStaffId, syncNow
   } = useLibrary();
@@ -168,6 +168,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const [planId, setPlanId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [seatNo, setSeatNo] = useState('');
+  const pendingPreferredSeatRef = useRef(null);
   const [durationMonths, setDurationMonths] = useState(1);
   const [isManualDuration, setIsManualDuration] = useState(false);
 
@@ -262,15 +263,31 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       const defaultS = sections.find(s => !defaultB || s.branchId === defaultB)?.id || '';
       
       if (waitlistPayload) {
+        const preferredSecId = waitlistPayload.preferredSectionId || waitlistPayload.sectionId || '';
+        const matchedSec = preferredSecId ? sections.find(s => s.id === preferredSecId) : null;
+        const resolvedBranch = waitlistPayload.branchId || matchedSec?.branchId || defaultB;
+        const resolvedSection = matchedSec ? matchedSec.id : (preferredSecId || sections.find(s => !resolvedBranch || s.branchId === resolvedBranch)?.id || defaultS);
+        const preferredSeatNo = String(waitlistPayload.preferredSeatNo || waitlistPayload.seatNo || '').trim();
+        const preferredSeatId = String(waitlistPayload.preferredSeatId || '').trim();
+        const matchedSeat = (preferredSeatId || preferredSeatNo)
+          ? (seats || []).find(s => (
+              (!resolvedSection || !s.sectionId || s.sectionId === resolvedSection) &&
+              ((preferredSeatId && s.id === preferredSeatId) || (preferredSeatNo && (s.name || s.seatNumber) === preferredSeatNo))
+            ))
+          : null;
+        pendingPreferredSeatRef.current = (preferredSeatId || preferredSeatNo)
+          ? { seatId: preferredSeatId, seatNo: preferredSeatNo, sectionId: resolvedSection }
+          : null;
         setName(waitlistPayload.name || '');
         setPhone(waitlistPayload.phone || '');
-        setBranchId(waitlistPayload.branchId || defaultB);
-        setSectionId(waitlistPayload.sectionId || defaultS);
-        setSeatTypeId(waitlistPayload.seatTypeId || '');
+        setBranchId(resolvedBranch);
+        setSectionId(resolvedSection);
+        setSeatTypeId(waitlistPayload.seatTypeId || matchedSeat?.seatTypeId || '');
         setShiftId(waitlistPayload.shiftId || '');
         setSeatNo('');
         setPlanId(waitlistPayload.planId || '');
       } else {
+        pendingPreferredSeatRef.current = null;
         setBranchId(defaultB);
         setSectionId(defaultS);
         setSeatTypeId('');
@@ -427,14 +444,28 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     return getAvailableEligibleSeats(libId, branchId, sectionId, seatTypeId, shiftId);
   }, [isFixed, shiftId, libId, branchId, sectionId, seatTypeId, getAvailableEligibleSeats]);
 
-  // Auto-pick first available desk in Plan-first flow
+  // Auto-pick preferred enquiry desk (if still vacant) or first available desk
   useEffect(() => {
-    if (isFixed && availableDesks.length > 0 && (!seatNo || !availableDesks.some(s => (s.name || s.seatNumber) === seatNo))) {
-      setSeatNo(availableDesks[0].name || availableDesks[0].seatNumber);
-    } else if (isFixed && availableDesks.length === 0) {
+    if (!isFixed) return;
+    if (availableDesks.length === 0) {
       setSeatNo('');
+      return;
     }
-  }, [isFixed, availableDesks, seatNo]);
+    const pending = pendingPreferredSeatRef.current;
+    if (pending && (!pending.sectionId || pending.sectionId === sectionId)) {
+      const match = availableDesks.find(
+        (s) => (pending.seatId && s.id === pending.seatId) || (pending.seatNo && (s.name || s.seatNumber) === pending.seatNo)
+      );
+      pendingPreferredSeatRef.current = null;
+      if (match) {
+        setSeatNo(match.name || match.seatNumber);
+        return;
+      }
+    }
+    if (!seatNo || !availableDesks.some(s => (s.name || s.seatNumber) === seatNo)) {
+      setSeatNo(availableDesks[0].name || availableDesks[0].seatNumber);
+    }
+  }, [isFixed, availableDesks, seatNo, sectionId]);
 
   // Price Calculation: Base - Applied Discount + Fine
   const { calculatedDiscount, netTotal: netPayable } = useMemo(() => {

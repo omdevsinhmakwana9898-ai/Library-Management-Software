@@ -12,6 +12,7 @@ export const DEFAULT_ENQUIRY_FORM = {
   },
   documents: { show: true, required: false },
   plan: { show: true, required: false },
+  showVacantSeats: false,
   branches: null,
   sections: null,
 };
@@ -66,6 +67,7 @@ export function normalizeEnquiryForm(raw) {
     fields,
     documents: flag(src.documents, true, false),
     plan: flag(src.plan, true, false),
+    showVacantSeats: Boolean(src.showVacantSeats ?? src.showSeatAvailability),
     branches: optionList(src.branches),
     sections: optionList(src.sections),
   };
@@ -109,6 +111,7 @@ export function resolveEnquiryForm(settings, catalogue = {}) {
     },
     documents: cfg.documents,
     plan: cfg.plan,
+    showVacantSeats: cfg.showVacantSeats,
     branches,
     sections,
   };
@@ -119,6 +122,7 @@ export function publicEnquiryFormPayload(resolved) {
     fields: resolved.fields,
     documents: resolved.documents,
     plan: resolved.plan,
+    showVacantSeats: Boolean(resolved.showVacantSeats),
   };
 }
 
