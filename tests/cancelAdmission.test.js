@@ -8,6 +8,10 @@ import {
   validateCancelAdmissionForm,
   buildCancelRefundPayment,
   normalizeRefundMethod,
+  isRefundPayment,
+  formatSignedRupeeAmount,
+  isInitialAdmissionRecord,
+  historyRowCancelAction,
   studentPaymentSummary,
   combinePaymentSummaries,
   displayPaymentMode,
@@ -246,4 +250,58 @@ test('combinePaymentSummaries merges modes across students for bulk cancel', () 
   assert.equal(c.total, 1800);
   assert.equal(c.modeLabel, 'Cash ₹1,000 + UPI ₹800');
   assert.equal(displayPaymentMode('Debit / Credit Card'), 'Card');
+});
+
+test('isRefundPayment detects refund flags, type, status and negative amounts', () => {
+  assert.equal(isRefundPayment({ amount: -300 }), true);
+  assert.equal(isRefundPayment({ netTotal: 300, isRefund: true }), true);
+  assert.equal(isRefundPayment({ amount: 300, type: 'Refund' }), true);
+  assert.equal(isRefundPayment({ amount: 300, status: 'Refunded' }), true);
+  assert.equal(isRefundPayment({ amount: 1800, netTotal: 1800, type: 'Admission' }), false);
+  assert.equal(isRefundPayment(null), false);
+});
+
+test('formatSignedRupeeAmount renders refunds as -₹ and never ₹- or --₹', () => {
+  assert.equal(formatSignedRupeeAmount(-300), '-₹300');
+  assert.equal(formatSignedRupeeAmount(300, true), '-₹300');
+  assert.equal(formatSignedRupeeAmount(-300, true), '-₹300');
+  assert.equal(formatSignedRupeeAmount(1800), '₹1,800');
+  assert.equal(formatSignedRupeeAmount(0), '₹0');
+  assert.equal(formatSignedRupeeAmount(0, true), '₹0');
+  assert.equal(formatSignedRupeeAmount(undefined), '₹0');
+  for (const v of [formatSignedRupeeAmount(-300), formatSignedRupeeAmount(300, true), formatSignedRupeeAmount(-300, true)]) {
+    assert.ok(!v.includes('₹-'));
+    assert.ok(!v.includes('--'));
+  }
+});
+
+test('isInitialAdmissionRecord / historyRowCancelAction route initial admission to full cancel', () => {
+  const only = { renewalHistory: [{ renewalId: 'A1' }] };
+  assert.equal(isInitialAdmissionRecord(only, 'A1'), true);
+  assert.equal(historyRowCancelAction(only, 'A1'), 'cancel-admission');
+
+  // Newest first: R2 renewal, A1 initial admission.
+  const renewed = { renewalHistory: [{ renewalId: 'R2' }, { renewalId: 'A1' }] };
+  assert.equal(historyRowCancelAction(renewed, 'R2'), 'void-renewal');
+  assert.equal(historyRowCancelAction(renewed, 'A1'), 'cancel-admission');
+
+  // Corrected initial admission: replacement at front, original voided at end.
+  const corrected = { renewalHistory: [
+    { renewalId: 'A1c', correctedFromRenewalId: 'A1' },
+    { renewalId: 'A1', voided: true, voidedReason: 'Corrected' },
+  ] };
+  assert.equal(historyRowCancelAction(corrected, 'A1c'), 'cancel-admission');
+
+  // Corrected renewal stays a renewal.
+  const corrRenewal = { renewalHistory: [
+    { renewalId: 'R2c', correctedFromRenewalId: 'R2' },
+    { renewalId: 'R2', voided: true, voidedReason: 'Corrected' },
+    { renewalId: 'A1' },
+  ] };
+  assert.equal(historyRowCancelAction(corrRenewal, 'R2c'), 'void-renewal');
+  assert.equal(historyRowCancelAction(corrRenewal, 'A1'), 'cancel-admission');
+
+  assert.equal(isInitialAdmissionRecord({ renewalHistory: [] }, 'A1'), false);
+  assert.equal(isInitialAdmissionRecord(null, 'A1'), false);
+  assert.equal(historyRowCancelAction(renewed, 'missing'), 'void-renewal');
 });

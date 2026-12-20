@@ -2423,7 +2423,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   };
 
   // Archive & Cancellation
-  const archiveStudent = (studentId, cancelReason, refundAmount = 0) => {
+  const archiveStudent = (studentId, cancelReason, refundAmount = 0, refundMethod = null) => {
     const student = students.find(s => s.id === studentId);
     if (!student) return;
     
@@ -2431,6 +2431,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       id: `CANC-${Date.now()}`,
       reason: cancelReason || "Cancelled",
       refundAmount,
+      refundMethod: refundAmount > 0 && refundMethod ? normalizeRefundMethod(refundMethod) : null,
       date: todayStr,
       staffName: currentStaff?.name || "Admin"
     };
@@ -2516,7 +2517,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       setPayments(prev => [newPayment, ...prev]);
     }
 
-    archiveStudent(studentId, reason, refundAmount);
+    archiveStudent(studentId, reason, refundAmount, refundMethod);
     return true;
   };
 

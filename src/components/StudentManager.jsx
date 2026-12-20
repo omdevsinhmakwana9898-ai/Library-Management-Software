@@ -21,7 +21,7 @@ import { EditStudentModal } from './Modals/EditStudentModal';
 import CorrectEntryModal from './Modals/CorrectEntryModal';
 import { canCorrectEntry, isLatestActiveRenewal, formatPreSubmitSummary, receiptTypeForCorrectedEntry, sendCorrectedReceiptPdf, correctedReceiptToast } from '../utils/entryCorrection';
 import { CancelAdmissionModal } from './Modals/CancelAdmissionModal';
-import { studentPaymentSummary, combinePaymentSummaries } from '../utils/cancelAdmission.js';
+import { studentPaymentSummary, combinePaymentSummaries, historyRowCancelAction, isRefundPayment, formatSignedRupeeAmount, REFUND_AMOUNT_COLOR } from '../utils/cancelAdmission.js';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
@@ -1725,7 +1725,14 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                                     <button
                                       className="btn btn-secondary"
                                       style={{ padding: '4px 8px', fontSize: '12px', color: '#ef4444', borderColor: '#fee2e2', background: '#fef2f2' }}
+                                      data-testid={historyRowCancelAction(selectedStudent, record.renewalId) === 'cancel-admission' ? 'history-cancel-admission-btn' : 'history-void-renewal-btn'}
                                       onClick={() => {
+                                        // Initial admission row: use the full Cancel Admission flow (reason + refund),
+                                        // which moves the student to Previous Student Records.
+                                        if (historyRowCancelAction(selectedStudent, record.renewalId) === 'cancel-admission') {
+                                          setCancelTarget({ bulk: false, student: selectedStudent });
+                                          return;
+                                        }
                                         const isAdm = isAdmissionVoid(selectedStudent, record.renewalId);
                                         const msg = isAdm
                                           ? `Void this admission (${record.planName})? The plan ends and seat ${selectedStudent.seatNo || ''} is freed. The record is kept as voided. Record any refund separately.`
@@ -1741,7 +1748,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                                         }
                                       }}
                                     >
-                                      Void
+                                      {historyRowCancelAction(selectedStudent, record.renewalId) === 'cancel-admission' ? 'Cancel' : 'Void'}
                                     </button>
                                   )}
                                 </div>
@@ -1808,7 +1815,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                                 <span style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>{record.date}</span>
                               </div>
                               <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                                Reason: {record.reason} • Refund: ₹{record.refundAmount} • Staff: {record.staffName}
+                                Reason: {record.reason} • Refund: {record.refundAmount > 0 ? <span style={{ color: REFUND_AMOUNT_COLOR, fontWeight: 700 }}>{formatSignedRupeeAmount(record.refundAmount, true)}</span> : '₹0'}{record.refundMethod ? ' via ' + record.refundMethod : ''} • Staff: {record.staffName}
                               </div>
                             </div>
                           );
@@ -1909,8 +1916,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                             {isVoidedPayment(pay) && (
                               <div data-testid="payment-voided-badge" style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', color: '#b91c1c', display: 'inline-block', marginBottom: 4 }}>Voided</div>
                             )}
-                            <div style={{ fontWeight: 700, color: isVoidedPayment(pay) ? '#9ca3af' : ((pay.type === 'Refund' || pay.amount < 0) ? '#ef4444' : '#10b981'), textDecoration: isVoidedPayment(pay) ? 'line-through' : 'none' }}>
-                              {pay.type === 'Refund' || pay.amount < 0 ? `-₹${Math.abs(pay.amount).toLocaleString()} (Refund)` : `₹${(pay.netTotal || pay.amount).toLocaleString()}`}
+                            <div style={{ fontWeight: 700, color: isVoidedPayment(pay) ? '#9ca3af' : (isRefundPayment(pay) ? REFUND_AMOUNT_COLOR : '#10b981'), textDecoration: isVoidedPayment(pay) ? 'line-through' : 'none' }}>
+                              {isRefundPayment(pay) ? formatSignedRupeeAmount(pay.netTotal ?? pay.amount, true) + ' (Refund)' : formatSignedRupeeAmount(pay.netTotal ?? pay.amount ?? 0)}
                             </div>
                             {receiptSendNote[rowKey] && <div data-testid="student-payment-whatsapp-status" style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: 4, maxWidth: 180 }}>{receiptSendNote[rowKey]}</div>}
                           </div>

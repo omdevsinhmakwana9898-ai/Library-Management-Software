@@ -11,7 +11,7 @@ import {
 import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { RestoreStudentModal } from './Modals/RestoreStudentModal';
 import { getCanonicalShifts, matchesShiftFilter } from '../utils/shiftUtils';
-import { displayPaymentMode } from '../utils/cancelAdmission.js';
+import { displayPaymentMode, isRefundPayment, formatSignedRupeeAmount, REFUND_AMOUNT_COLOR } from '../utils/cancelAdmission.js';
 
 export const PreviousStudentRecords = ({ setActiveTab }) => {
   const { archivedStudents, permanentlyDeleteStudent, clearArchivedHistory, branches, activeBranchId, plans, shifts, payments } = useLibrary();
@@ -314,7 +314,7 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                   <div style={{ display: 'flex', gap: '16px', marginTop: '6px', fontSize: '12px', color: '#b91c1c' }}>
                     <span>Processed By: <strong>{studentCancellations[0].staffName || 'Admin'}</strong></span>
                     {studentCancellations[0].refundAmount > 0 && (
-                      <span>Refund: <strong>₹{studentCancellations[0].refundAmount?.toLocaleString()}</strong>{refundModeLabel ? ` via ${refundModeLabel}` : ''}</span>
+                      <span>Refund: <strong style={{ color: REFUND_AMOUNT_COLOR }}>{formatSignedRupeeAmount(studentCancellations[0].refundAmount, true)}</strong>{(studentCancellations[0].refundMethod ? displayPaymentMode(studentCancellations[0].refundMethod) : refundModeLabel) ? ' via ' + (studentCancellations[0].refundMethod ? displayPaymentMode(studentCancellations[0].refundMethod) : refundModeLabel) : ''}</span>
                     )}
                   </div>
                 </div>
@@ -404,7 +404,7 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                     {studentPayments.map((payment, pIdx) => {
                       const txId = payment.receiptNo || payment.transactionId || payment.id || `TXN-${pIdx + 1}`;
                       const amount = payment.netTotal !== undefined ? payment.netTotal : (payment.amount !== undefined ? payment.amount : 0);
-                      const isRefund = payment.type === 'Refund' || amount < 0 || payment.status === 'Refunded';
+                      const isRefund = isRefundPayment(payment);
                       return (
                         <div key={txId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', background: 'var(--bg-main)', borderRadius: '8px', border: '1px solid var(--border-light)' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -427,8 +427,8 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                             </div>
                           </div>
                           <div style={{ textAlign: 'right' }}>
-                            <div style={{ fontWeight: 700, fontSize: '15px', color: isRefund ? '#ef4444' : 'var(--text-primary)' }}>
-                              {isRefund ? `-₹${Math.abs(amount)}` : `₹${amount}`}
+                            <div style={{ fontWeight: 700, fontSize: '15px', color: isRefund ? REFUND_AMOUNT_COLOR : 'var(--text-primary)' }}>
+                              {formatSignedRupeeAmount(amount, isRefund)}
                             </div>
                             <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '2px' }}>
                               {payment.status || 'Completed'}
@@ -467,8 +467,8 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                         </div>
                         <div style={{ textAlign: 'right' }}>
                           <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', fontWeight: 600 }}>REFUND AMOUNT</div>
-                          <div style={{ fontWeight: 700, fontSize: '15px', color: can.refundAmount > 0 ? '#ef4444' : 'var(--text-secondary)', marginTop: '2px' }}>
-                            {can.refundAmount > 0 ? `₹${can.refundAmount}${refundModeLabel ? ` via ${refundModeLabel}` : ''}` : '₹0 (No Refund)'}
+                          <div style={{ fontWeight: 700, fontSize: '15px', color: can.refundAmount > 0 ? REFUND_AMOUNT_COLOR : 'var(--text-secondary)', marginTop: '2px' }}>
+                            {can.refundAmount > 0 ? formatSignedRupeeAmount(can.refundAmount, true) + ((can.refundMethod ? displayPaymentMode(can.refundMethod) : refundModeLabel) ? ' via ' + (can.refundMethod ? displayPaymentMode(can.refundMethod) : refundModeLabel) : '') : '₹0 (No Refund)'}
                           </div>
                         </div>
                       </div>
