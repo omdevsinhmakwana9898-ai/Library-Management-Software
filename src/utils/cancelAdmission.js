@@ -230,3 +230,58 @@ export function formatRupees(n) {
   const v = Number(n) || 0;
   return `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }
+
+/** Bold red used for refund amounts everywhere in Payments. */
+export const REFUND_AMOUNT_COLOR = '#dc2626';
+
+/** True when a payment row is a refund (flag, type, status, or negative amount). */
+export function isRefundPayment(p) {
+  if (!p) return false;
+  if (p.isRefund === true || p.type === 'Refund' || p.status === 'Refunded') return true;
+  const amt = Number(p.netTotal ?? p.amount ?? 0);
+  return Number.isFinite(amt) && amt < 0;
+}
+
+/**
+ * Format a rupee amount with sign: refunds always render as '-₹300' (never '₹-300', '--₹300'
+ * or a positive '₹300'); normal payments render as '₹1,800'. Zero renders as '₹0'.
+ */
+export function formatSignedRupeeAmount(amount, isRefund = false) {
+  const n = Number(amount);
+  const abs = Number.isFinite(n) ? Math.abs(n) : 0;
+  const text = '₹' + abs.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  const negative = abs > 0 && (isRefund || (Number.isFinite(n) && n < 0));
+  return negative ? '-' + text : text;
+}
+
+/**
+ * True when renewalId is the student's initial admission row (not a renewal):
+ * the oldest history row, or an active correction replacement whose correction chain
+ * leads back to the oldest row without any older real renewal/admission in between.
+ */
+export function isInitialAdmissionRecord(student, renewalId) {
+  const list = Array.isArray(student?.renewalHistory) ? student.renewalHistory : [];
+  if (!renewalId || list.length === 0) return false;
+  const idx = list.findIndex(r => r && r.renewalId === renewalId);
+  if (idx === -1) return false;
+  if (idx === list.length - 1) return true;
+  const byId = new Map(list.filter(Boolean).map(r => [r.renewalId, r]));
+  const ancestors = new Set();
+  let cur = list[idx];
+  while (cur && cur.correctedFromRenewalId && !ancestors.has(cur.correctedFromRenewalId)) {
+    ancestors.add(cur.correctedFromRenewalId);
+    cur = byId.get(cur.correctedFromRenewalId);
+  }
+  const oldest = list[list.length - 1];
+  if (!oldest || !ancestors.has(oldest.renewalId)) return false;
+  return list.slice(idx + 1).every(r => r && ancestors.has(r.renewalId));
+}
+
+/**
+ * How the History-tab action on a renewal/admission row should behave.
+ * 'cancel-admission' -> open the full Cancel Admission modal (archives the student);
+ * 'void-renewal'     -> existing renewal void (rolls dates back, student stays active).
+ */
+export function historyRowCancelAction(student, renewalId) {
+  return isInitialAdmissionRecord(student, renewalId) ? 'cancel-admission' : 'void-renewal';
+}

@@ -5,9 +5,12 @@ import { useLibrary } from '../context/LibraryContext';
 import { CreditCard, Printer, Search, DollarSign, Calendar, UserCheck, Filter, X } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { isVoidedPayment } from '../utils/paymentVoid';
+import { isRefundPayment, formatSignedRupeeAmount, REFUND_AMOUNT_COLOR } from '../utils/cancelAdmission.js';
 import { receiptReferenceText } from '../utils/paymentReference';
 import { PaymentProofViewer } from './PaymentProofFields';
 import { paymentProofModeOf } from '../utils/paymentProof';
+
+const refundBadgeStyle = { fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '4px', background: '#fee2e2', color: REFUND_AMOUNT_COLOR, border: '1px solid #fecaca', marginLeft: '6px', whiteSpace: 'nowrap' };
 
 const DetailRow = ({ label, value }) => (
   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', fontSize: '13px' }}>
@@ -107,7 +110,7 @@ export const PaymentManager = ({ onPrintReceipt }) => {
       // Portion-aware method filtering: if specific method, must have portion > 0
       if (methodFilter !== 'All') {
         const portion = getEffectivePortion(p, methodFilter);
-        if (portion <= 0) return false;
+        if (portion <= 0 && !(isRefundPayment(p) && portion < 0)) return false;
       }
 
       if (staffFilter !== 'All' && p.staffName !== staffFilter) return false;
@@ -252,13 +255,19 @@ export const PaymentManager = ({ onPrintReceipt }) => {
         {filteredPayments.length === 0 ? (
           <div className="compact-empty">No payment transactions matching your filter criteria.</div>
         ) : (
-          filteredPayments.map(pay => (
-            <div className="compact-row" key={pay.receiptNo} onClick={() => setViewPayment(pay)}>
-              <span className="c-main" title={pay.studentName}>{pay.studentName}</span>
-              <span className="c-amount">₹{getEffectivePortion(pay, methodFilter).toLocaleString()}</span>
+          filteredPayments.map(pay => {
+            const refund = isRefundPayment(pay);
+            return (
+            <div className="compact-row" key={pay.receiptNo} data-refund={refund ? 'true' : undefined} onClick={() => setViewPayment(pay)} style={refund ? { background: '#fef2f2', borderLeft: '3px solid ' + REFUND_AMOUNT_COLOR } : undefined}>
+              <span className="c-main" title={pay.studentName}>
+                {pay.studentName}
+                {refund && <span data-testid="payment-refund-badge" style={refundBadgeStyle}>Refund</span>}
+              </span>
+              <span className="c-amount" style={refund ? { color: REFUND_AMOUNT_COLOR, fontWeight: 800 } : undefined}>{refund ? formatSignedRupeeAmount(getEffectivePortion(pay, methodFilter), true) : formatSignedRupeeAmount(getEffectivePortion(pay, methodFilter))}</span>
               <button type="button" className="btn btn-ghost" onClick={(e) => { e.stopPropagation(); setViewPayment(pay); }}>View</button>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -289,8 +298,9 @@ export const PaymentManager = ({ onPrintReceipt }) => {
                 const effectivePortion = getEffectivePortion(pay, methodFilter);
                 const isPortionDifferent = methodFilter !== 'All' && methodFilter !== 'Split' && pay.method === 'Split';
 
+                const refund = isRefundPayment(pay);
                 return (
-                  <tr key={pay.receiptNo}>
+                  <tr key={pay.receiptNo} data-refund={refund ? 'true' : undefined} style={refund ? { background: '#fef2f2', boxShadow: 'inset 3px 0 0 ' + REFUND_AMOUNT_COLOR } : undefined}>
                     <td>
                       <span className="cell-inline">
                         <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '13px' }}>{pay.receiptNo}</span>
@@ -342,11 +352,14 @@ export const PaymentManager = ({ onPrintReceipt }) => {
                     <td><span style={{ fontSize: '13px' }}>{pay.date}</span></td>
                     <td>
                       <span className="cell-inline">
+                        {refund && (
+                          <span data-testid="payment-refund-badge" style={{ ...refundBadgeStyle, marginLeft: 0, fontSize: '11px', padding: '2px 8px' }}>Refund</span>
+                        )}
                         {isVoidedPayment(pay) && (
                           <span data-testid="payment-voided-badge" style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', color: '#b91c1c' }}>Voided</span>
                         )}
-                        <span style={{ fontWeight: 700, color: isVoidedPayment(pay) ? '#9ca3af' : '#10b981', fontSize: '14px', textDecoration: isVoidedPayment(pay) ? 'line-through' : 'none' }}>
-                          ₹{(isVoidedPayment(pay) ? Number(pay.netTotal || 0) : effectivePortion).toLocaleString()}
+                        <span style={{ fontWeight: refund ? 800 : 700, color: isVoidedPayment(pay) ? '#9ca3af' : (refund ? REFUND_AMOUNT_COLOR : '#10b981'), fontSize: '14px', textDecoration: isVoidedPayment(pay) ? 'line-through' : 'none' }}>
+                          {refund ? formatSignedRupeeAmount(isVoidedPayment(pay) ? Number(pay.netTotal || 0) : effectivePortion, true) : formatSignedRupeeAmount(isVoidedPayment(pay) ? Number(pay.netTotal || 0) : effectivePortion)}
                         </span>
                         {isPortionDifferent && (
                           <span className="cell-meta">
@@ -428,10 +441,10 @@ export const PaymentManager = ({ onPrintReceipt }) => {
                 label="Amount"
                 value={
                   <div>
-                    <div style={{ color: '#10b981' }}>₹{selectedPortion.toLocaleString()}</div>
+                    <div style={{ color: isRefundPayment(viewPayment) ? REFUND_AMOUNT_COLOR : '#10b981', fontWeight: isRefundPayment(viewPayment) ? 800 : undefined }}>{isRefundPayment(viewPayment) && <span data-testid="payment-refund-badge" style={{ ...refundBadgeStyle, marginLeft: 0, marginRight: 6 }}>Refund</span>}{isRefundPayment(viewPayment) ? formatSignedRupeeAmount(selectedPortion, true) : formatSignedRupeeAmount(selectedPortion)}</div>
                     {selectedPortion !== selectedNetTotal && (
                       <div style={{ fontSize: '11px', fontWeight: 400, color: 'var(--text-tertiary)' }}>
-                        Total: ₹{selectedNetTotal.toLocaleString()}
+                        Total: {formatSignedRupeeAmount(selectedNetTotal, isRefundPayment(viewPayment))}
                       </div>
                     )}
                   </div>
