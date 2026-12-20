@@ -13,7 +13,7 @@ import { NumericInput } from './NumericInput';
 import { SetupWizard } from './SetupWizard';
 import { navigateTo } from '../utils/whatsappStatus';
 import { TeamAccess } from './TeamAccess';
-import { resolveConfigurationScope, matchesScope, librarySettingsBranchAccess } from '../utils/scopeResolver';
+import { resolveConfigurationScope, matchesScope, librarySettingsBranchAccess, planEffectiveSectionIds } from '../utils/scopeResolver';
 import { 
   STAFF_MODULES, STAFF_ACTIONS, STAFF_ROLES, 
   createEmptyPermissions, getDefaultPermissionsForRole, countAllowedActions, sanitizeStaffPermissions,
@@ -228,6 +228,9 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const [planName, setPlanName] = useState('');
   const [planSeatTypeId, setPlanSeatTypeId] = useState(seatTypes[0]?.id || '');
   const [planSectionId, setPlanSectionId] = useState('');
+  // Setup Wizard Step 7 assignments (plan.sectionIds). null = plan has no explicit list.
+  const [planSectionIds, setPlanSectionIds] = useState(null);
+  const [planSectionIdsInitial, setPlanSectionIdsInitial] = useState(null);
   const [planShiftIds, setPlanShiftIds] = useState([]);
   const [planPricing, setPlanPricing] = useState(() => compileDurationPricing(1500, defaultTiers('month'), 'month'));
   const [planUnitPrice, setPlanUnitPrice] = useState(1500);
@@ -421,6 +424,8 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
     setPlanName('');
     setPlanSeatTypeId(seatTypes[0]?.id || '');
     setPlanSectionId('');
+    setPlanSectionIds(null);
+    setPlanSectionIdsInitial(null);
     setPlanShiftIds([]);
     const cycle = cycleConfig(settings);
     const unit = durationUnitForCycle(cycle.mode);
@@ -436,6 +441,14 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
     setPlanName(p.name || '');
     setPlanSeatTypeId(p.seatTypeId || seatTypes[0]?.id || '');
     setPlanSectionId(p.sectionId || '');
+    if (Array.isArray(p.sectionIds)) {
+      const eff = planEffectiveSectionIds(p, sections, branches);
+      setPlanSectionIds(eff);
+      setPlanSectionIdsInitial(eff);
+    } else {
+      setPlanSectionIds(null);
+      setPlanSectionIdsInitial(null);
+    }
     setPlanShiftIds(p.shiftIds || []);
     const savedCycle = p.billingCycle?.mode ? effectiveCycleConfig(settings, p) : cycleConfig(settings);
     const unit = durationUnitForCycle(savedCycle.mode);
@@ -462,7 +475,8 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
           ...p,
           name: planName.trim(),
           seatTypeId: planSeatTypeId,
-          sectionId: planSectionId || undefined,
+          // Plans with explicit Step 7 assignments keep their legacy sectionId untouched.
+          sectionId: Array.isArray(p.sectionIds) ? p.sectionId : (planSectionId || undefined),
           shiftIds: planShiftIds,
           unitPrice: planUnitPrice,
           durationPricing: planPricing,
@@ -967,7 +981,13 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
     : shifts.filter(sh => !sh.branchId || sh.branchId === 'all' || sh.branchId === selectedBranchId);
   const displayedPlans = selectedBranchId === 'all' 
     ? plans 
-    : plans.filter(p => !p.branchId || p.branchId === 'all' || p.branchId === selectedBranchId);
+    : plans.filter(p => {
+        if (Array.isArray(p.sectionIds)) {
+          const branchSectionIds = sections.filter(sec => sec.branchId === selectedBranchId).map(sec => sec.id);
+          if (branchSectionIds.length > 0) return branchSectionIds.some(id => p.sectionIds.includes(id));
+        }
+        return !p.branchId || p.branchId === 'all' || p.branchId === selectedBranchId;
+      });
   const displayedSeatTypes = selectedBranchId === 'all' 
     ? getCanonicalSeatTypes(seatTypes) 
     : seatTypes.filter(st => !st.branchId || st.branchId === 'all' || st.branchId === selectedBranchId);
@@ -2867,6 +2887,15 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                     </select>
                   </div>
 
+                  {Array.isArray(planSectionIds) ? (
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontSize: '12px', fontWeight: 600 }}>Assigned Sections</label>
+                    <div style={{ fontSize: '12px', padding: '8px 10px', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0', overflowWrap: 'anywhere' }}>
+                      {planSectionIds.length === sections.length && sections.length > 0 ? 'All sections' : (planSectionIds.map(id => sections.find(s => s.id === id)?.name).filter(Boolean).join(', ') || 'No sections')}
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '2px' }}>Change this in Setup Wizard → Step 7 (Assign Plans to Sections).</div>
+                    </div>
+                  </div>
+                  ) : (
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label" style={{ fontSize: '12px', fontWeight: 600 }}>Section (Optional)</label>
                     <select className="form-select" value={planSectionId} onChange={e => setPlanSectionId(e.target.value)}>
@@ -2874,6 +2903,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                       {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   </div>
+                  )}
                 </div>
 
                 <div>

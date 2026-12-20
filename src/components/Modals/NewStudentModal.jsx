@@ -29,6 +29,7 @@ const formatFileSize = (bytes) => {
 };
 
 import { getCanonicalShifts, isShiftInPlan } from '../../utils/shiftUtils';
+import { planAppliesToSection } from '../../utils/scopeResolver';
 import { childrenAfterSectionChange, shiftAfterPlanChange, shouldFilterPlansByShift } from '../../utils/admissionHierarchy';
 import { clientCanEditAmount } from '../../utils/amountPermission';
 import { getCanonicalSeatTypes, areSeatTypesEquivalent } from '../../utils/seatTypeUtils';
@@ -218,7 +219,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       // DO NOT STRICTLY REMOVE "UNSYNCED" PLANS IF THEY ARE MANUALLY CREATED
       // Just check scope match
       if (branchId && branchId !== 'all' && p.branchId && p.branchId !== 'all' && p.branchId !== branchId) return false;
-      if (sectionId && sectionId !== 'all' && p.sectionId && p.sectionId !== 'all' && p.sectionId !== sectionId) return false;
+      if (!planAppliesToSection(p, sectionId)) return false;
       
       // In plan-first flow, show all plans for the branch/section. Selecting a plan auto-updates the seat type.
       if (admissionFlow === 'seat-first') {

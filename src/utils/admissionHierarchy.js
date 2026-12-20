@@ -12,7 +12,13 @@ export function matchesScope(itemScopeId, selectedScopeId) {
 }
 
 export function planValidForSection(plan, sectionId) {
-  return Boolean(plan && matchesScope(plan.sectionId, sectionId));
+  if (!plan) return false;
+  // Explicit Setup Wizard section assignments win; legacy plans keep plan.sectionId rule.
+  if (Array.isArray(plan.sectionIds)) {
+    if (!sectionId || sectionId === 'all') return true;
+    return plan.sectionIds.map(String).includes(String(sectionId));
+  }
+  return Boolean(matchesScope(plan.sectionId, sectionId));
 }
 
 export function shiftValidForSection(shift, sectionId) {
