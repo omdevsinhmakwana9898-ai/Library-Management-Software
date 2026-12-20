@@ -15,6 +15,8 @@ import { cycleConfig, effectiveCycleConfig, firstAdmissionCharge, alignedAdmissi
 import { DurationEntry, DurationModeToggle } from '../DurationEntry';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
 import { api } from '../../utils/api';
+import { findActiveSeatHold } from '../../utils/enquiry';
+import { SeatHoldOverrideModal } from '../enquiry/SeatHoldOverrideModal';
 import { uploadAttachmentFile, makeAttachmentKey } from '../../utils/attachmentUpload';
 import { PaymentProofFields } from '../PaymentProofFields';
 import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../../utils/paymentProof';
@@ -37,12 +39,23 @@ import { getPlanSeatTypeIds, planMatchesSeatType, getSeatTypesForPlan, seatTypeA
 
 export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPayload, onAdmitted }) => {
   const { 
-    settings, branches, sections, plans, shifts, seatTypes, addStudent, students, archivedStudents, 
+    settings, branches, sections, seats, plans, shifts, seatTypes, addStudent, students, archivedStudents, 
     todayStr, getAvailableEligibleSeats, canAdmitStudent, addToWaitingList, getMatchingPlans, getUnsyncedShifts, getUnsyncedPlans,
     currentStaff, lockedStaffId, syncNow
   } = useLibrary();
   // Opening the admission form pulls the latest students/seats from the server first.
   useEffect(() => { if (isOpen) syncNow?.(); }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [enquirySeatHolds, setEnquirySeatHolds] = useState([]);
+  const [pendingHoldOverride, setPendingHoldOverride] = useState(null);
+  const [overrideBusy, setOverrideBusy] = useState(false);
+  useEffect(() => {
+    if (!isOpen) { setPendingHoldOverride(null); return; }
+    let cancelled = false;
+    api.enquirySeatHolds()
+      .then((res) => { if (!cancelled) setEnquirySeatHolds(res?.items || []); })
+      .catch(() => { if (!cancelled) setEnquirySeatHolds([]); });
+    return () => { cancelled = true; };
+  }, [isOpen]);
   const canEditAmount = clientCanEditAmount({ lockedStaffId, currentStaff, settings });
   const proofMode = paymentProofModeOf(settings);
   const [proofRequiredError, setProofRequiredError] = useState(false);
@@ -169,6 +182,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
   const [planId, setPlanId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [seatNo, setSeatNo] = useState('');
+  const pendingPreferredSeatRef = useRef(null);
   const [durationMonths, setDurationMonths] = useState(1);
   const [isManualDuration, setIsManualDuration] = useState(false);
 
@@ -263,15 +277,31 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       const defaultS = sections.find(s => !defaultB || s.branchId === defaultB)?.id || '';
       
       if (waitlistPayload) {
+        const preferredSecId = waitlistPayload.preferredSectionId || waitlistPayload.sectionId || '';
+        const matchedSec = preferredSecId ? sections.find(s => s.id === preferredSecId) : null;
+        const resolvedBranch = waitlistPayload.branchId || matchedSec?.branchId || defaultB;
+        const resolvedSection = matchedSec ? matchedSec.id : (preferredSecId || sections.find(s => !resolvedBranch || s.branchId === resolvedBranch)?.id || defaultS);
+        const preferredSeatNo = String(waitlistPayload.preferredSeatNo || waitlistPayload.seatNo || '').trim();
+        const preferredSeatId = String(waitlistPayload.preferredSeatId || '').trim();
+        const matchedSeat = (preferredSeatId || preferredSeatNo)
+          ? (seats || []).find(s => (
+              (!resolvedSection || !s.sectionId || s.sectionId === resolvedSection) &&
+              ((preferredSeatId && s.id === preferredSeatId) || (preferredSeatNo && (s.name || s.seatNumber) === preferredSeatNo))
+            ))
+          : null;
+        pendingPreferredSeatRef.current = (preferredSeatId || preferredSeatNo)
+          ? { seatId: preferredSeatId, seatNo: preferredSeatNo, sectionId: resolvedSection }
+          : null;
         setName(waitlistPayload.name || '');
         setPhone(waitlistPayload.phone || '');
-        setBranchId(waitlistPayload.branchId || defaultB);
-        setSectionId(waitlistPayload.sectionId || defaultS);
-        setSeatTypeId(waitlistPayload.seatTypeId || '');
+        setBranchId(resolvedBranch);
+        setSectionId(resolvedSection);
+        setSeatTypeId(waitlistPayload.seatTypeId || matchedSeat?.seatTypeId || '');
         setShiftId(waitlistPayload.shiftId || '');
         setSeatNo('');
         setPlanId(waitlistPayload.planId || '');
       } else {
+        pendingPreferredSeatRef.current = null;
         setBranchId(defaultB);
         setSectionId(defaultS);
         setSeatTypeId('');
@@ -440,14 +470,28 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     return getAvailableEligibleSeats(libId, branchId, sectionId, seatTypeId, shiftId);
   }, [isFixed, shiftId, libId, branchId, sectionId, seatTypeId, getAvailableEligibleSeats]);
 
-  // Auto-pick first available desk in Plan-first flow
+  // Auto-pick preferred enquiry desk (if still vacant) or first available desk
   useEffect(() => {
-    if (isFixed && availableDesks.length > 0 && (!seatNo || !availableDesks.some(s => (s.name || s.seatNumber) === seatNo))) {
-      setSeatNo(availableDesks[0].name || availableDesks[0].seatNumber);
-    } else if (isFixed && availableDesks.length === 0) {
+    if (!isFixed) return;
+    if (availableDesks.length === 0) {
       setSeatNo('');
+      return;
     }
-  }, [isFixed, availableDesks, seatNo]);
+    const pending = pendingPreferredSeatRef.current;
+    if (pending && (!pending.sectionId || pending.sectionId === sectionId)) {
+      const match = availableDesks.find(
+        (s) => (pending.seatId && s.id === pending.seatId) || (pending.seatNo && (s.name || s.seatNumber) === pending.seatNo)
+      );
+      pendingPreferredSeatRef.current = null;
+      if (match) {
+        setSeatNo(match.name || match.seatNumber);
+        return;
+      }
+    }
+    if (!seatNo || !availableDesks.some(s => (s.name || s.seatNumber) === seatNo)) {
+      setSeatNo(availableDesks[0].name || availableDesks[0].seatNumber);
+    }
+  }, [isFixed, availableDesks, seatNo, sectionId]);
 
   // Price Calculation: Base - Applied Discount + Fine
   const { calculatedDiscount, netTotal: netPayable } = useMemo(() => {
@@ -531,13 +575,25 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     onClose();
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (e, { bypassHoldCheck = false } = {}) => {
+    e?.preventDefault?.();
     if (!validate()) return;
 
     if (isCapacityFull) {
       setSubmitError(capacityReason || 'Capacity is full.');
       return;
+    }
+
+    if (!bypassHoldCheck && isFixed && seatNo) {
+      const conflictHold = findActiveSeatHold(enquirySeatHolds, {
+        seatNo,
+        sectionId,
+        excludeEnquiryId: waitlistPayload?.enquiryId,
+      });
+      if (conflictHold) {
+        setPendingHoldOverride(conflictHold);
+        return;
+      }
     }
 
     const todayFormatted = joiningDate || todayStr;
@@ -622,6 +678,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
           toast.error(err?.message || 'Admission saved, but the enquiry is still on the waiting list.');
         }
       }
+      window.dispatchEvent(new CustomEvent('libos:enquiries-changed'));
       toast.success('Student admission completed successfully!');
       if (onPrintReceipt && res.receipt) {
         onPrintReceipt(res.receipt);
@@ -965,7 +1022,11 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                         {availableDesks.length === 0 ? (
                           <option value="">No vacant desks for this shift</option>
                         ) : (
-                          availableDesks.map(s => <option key={s.id} value={s.name || s.seatNumber}>{s.name || s.seatNumber}</option>)
+                          availableDesks.map(s => {
+                            const label = s.name || s.seatNumber;
+                            const held = findActiveSeatHold(enquirySeatHolds, { seatNo: label, seatId: s.id, sectionId, excludeEnquiryId: waitlistPayload?.enquiryId });
+                            return <option key={s.id} value={label}>{held ? `${label} (Enquiry Hold)` : label}</option>;
+                          })
                         )}
                       </select>
                       {errors.seatNo && <span style={{ color: '#ef4444', fontSize: '11px' }}>{errors.seatNo}</span>}
@@ -979,7 +1040,11 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                     <div className="form-group" style={{ marginBottom: 0 }}>
                       <label className="form-label" style={{ fontSize: '12px' }}>Select Physical Desk *</label>
                       <select className="form-select" value={seatNo} onChange={e => setSeatNo(e.target.value)}>
-                        {availableDesks.map(s => <option key={s.id} value={s.name || s.seatNumber}>{s.name || s.seatNumber}</option>)}
+                        {availableDesks.map(s => {
+                          const label = s.name || s.seatNumber;
+                          const held = findActiveSeatHold(enquirySeatHolds, { seatNo: label, seatId: s.id, sectionId, excludeEnquiryId: waitlistPayload?.enquiryId });
+                          return <option key={s.id} value={label}>{held ? `${label} (Enquiry Hold)` : label}</option>;
+                        })}
                       </select>
                     </div>
                   )}
@@ -1403,6 +1468,21 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
           </div>
         </div>
       </div>
+      <SeatHoldOverrideModal
+        hold={pendingHoldOverride}
+        seatNo={seatNo}
+        busy={overrideBusy}
+        onChooseAnother={() => setPendingHoldOverride(null)}
+        onProceed={async () => {
+          setOverrideBusy(true);
+          try {
+            setPendingHoldOverride(null);
+            await handleSubmit(null, { bypassHoldCheck: true });
+          } finally {
+            setOverrideBusy(false);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Save } from 'lucide-react';
 import { useLibrary } from '../../context/LibraryContext';
-import { LOCKED_ENQUIRY_FIELDS, normalizeEnquiryForm } from '../../utils/enquiryFormConfig';
+import { DEFAULT_SEAT_HOLD_MINUTES, LOCKED_ENQUIRY_FIELDS, MAX_SEAT_HOLD_MINUTES, formatHoldDuration, formatHoldDurationLabel, normalizeEnquiryForm, normalizeSeatHoldMinutes } from '../../utils/enquiryFormConfig';
 
 const FIELD_ROWS = [
   { key: 'name', label: 'Name' },
@@ -132,6 +132,132 @@ export function EnquiryFormCard() {
               </label>
             </span>
           </label>
+
+          <div style={{ padding: 12, border: '1px solid var(--border-light)', borderRadius: 10 }}>
+            <label data-testid="enquiry-vacant-seats-toggle" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={Boolean(form.showVacantSeats)}
+                onChange={(e) => setForm((p) => ({ ...p, showVacantSeats: e.target.checked }))}
+              />
+              <span>
+                <strong>Show vacant seats by section</strong>
+                <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Let visitors pick a section and select a preferred vacant seat on the QR form.
+                </span>
+              </span>
+            </label>
+
+            {form.showVacantSeats && (() => {
+              const holdMinutes = normalizeSeatHoldMinutes(form.seatHoldMinutes);
+              const holdHours = Math.floor(holdMinutes / 60);
+              const holdMins = holdMinutes % 60;
+              const setHold = (totalMins) => setForm((p) => ({ ...p, seatHoldMinutes: normalizeSeatHoldMinutes(totalMins) }));
+              const presets = [
+                { label: '12h', minutes: 720 },
+                { label: '24h', minutes: 1440 },
+                { label: '48h', minutes: DEFAULT_SEAT_HOLD_MINUTES },
+                { label: '72h', minutes: 4320 },
+                { label: 'Off', minutes: 0 },
+              ];
+              return (
+                <div
+                  data-testid="enquiry-seat-hold-timer"
+                  style={{
+                    marginTop: 12,
+                    paddingTop: 12,
+                    borderTop: '1px dashed var(--border-light)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 13, fontWeight: 600 }}>Seat Hold Timer (HH:MM)</span>
+                    <span
+                      data-testid="enquiry-seat-hold-badge"
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        padding: '3px 10px',
+                        borderRadius: 999,
+                        background: holdMinutes > 0 ? '#f5f3ff' : '#f1f5f9',
+                        color: holdMinutes > 0 ? '#6d28d9' : '#64748b',
+                        border: holdMinutes > 0 ? '1px solid #ddd6fe' : '1px solid #cbd5e1',
+                      }}
+                    >
+                      {holdMinutes > 0 ? `${formatHoldDuration(holdMinutes)} (${formatHoldDurationLabel(holdMinutes)})` : 'Off (00:00)'}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {presets.map((preset) => {
+                      const active = holdMinutes === preset.minutes;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          data-testid={`enquiry-hold-preset-${preset.label.toLowerCase()}`}
+                          onClick={() => setHold(preset.minutes)}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 999,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            border: active ? '1.5px solid #6d28d9' : '1px solid #cbd5e1',
+                            background: active ? '#f5f3ff' : '#ffffff',
+                            color: active ? '#6d28d9' : '#334155',
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, maxWidth: 260 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-secondary)' }}>
+                      <span>Hours (0–168)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={Math.floor(MAX_SEAT_HOLD_MINUTES / 60)}
+                        className="form-input"
+                        data-testid="enquiry-hold-hours-input"
+                        value={holdHours}
+                        onChange={(e) => {
+                          const h = Math.max(0, Math.min(168, parseInt(e.target.value, 10) || 0));
+                          setHold(h * 60 + (h === 168 ? 0 : holdMins));
+                        }}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-secondary)' }}>
+                      <span>Minutes (0–59)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        className="form-input"
+                        data-testid="enquiry-hold-minutes-input"
+                        value={holdMins}
+                        onChange={(e) => {
+                          const m = Math.max(0, Math.min(59, parseInt(e.target.value, 10) || 0));
+                          setHold(holdHours * 60 + m);
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    {holdMinutes > 0
+                      ? `A seat selected in a QR enquiry shows as held on the public seat map for ${formatHoldDuration(holdMinutes)} hours until admitted, removed, or expired. Staff can still override with a warning.`
+                      : 'Seat holding is turned off. Selected seats remain available on the public QR form until admitted.'}
+                  </span>
+                </div>
+              );
+            })()}
+          </div>
         </div>
 
         <div style={{ display: 'grid', gap: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', marginBottom: 16 }}>
