@@ -20,18 +20,21 @@ export function normalizeRefundMethod(method) {
 
 /**
  * Who may cancel an admission / issue a refund.
- * - Staff signed in through their own login (lockedStaffId) or the owner's staff switcher: granular matrix.
+ * - Owner / Super Admin session (lockedStaffId null): always allowed, whatever staff record
+ *   currentStaff happens to point at.
+ * - Staff signed in through their own login (lockedStaffId set): granular matrix.
  *   Cancel = Admissions -> Delete, Refund = Payments -> Approve or Payments -> Reverse/Delete.
- * - Library owner session with no staff record at all: always allowed.
  */
 export function canCancelAdmissionFor(staff, lockedStaffId = null) {
-  if (!staff) return !lockedStaffId;
+  if (!lockedStaffId) return true;
+  if (!staff) return false;
   if (staff.status === 'Inactive') return false;
   return staffAllows(staff.permissions, staff.role, 'admissions', 'delete');
 }
 
 export function canProcessRefundFor(staff, lockedStaffId = null) {
-  if (!staff) return !lockedStaffId;
+  if (!lockedStaffId) return true;
+  if (!staff) return false;
   if (staff.status === 'Inactive') return false;
   return staffAllows(staff.permissions, staff.role, 'payments', 'approve')
     || staffAllows(staff.permissions, staff.role, 'payments', 'delete');

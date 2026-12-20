@@ -33,21 +33,21 @@ test('owner Admin staff record always allowed, even without legacy flags', () =>
 test('manager follows Admissions -> Delete and Payments -> Approve/Delete', () => {
   const perms = createEmptyPermissions();
   const manager = { id: 'm1', role: 'Manager', status: 'Active', permissions: perms };
-  assert.equal(canCancelAdmissionFor(manager), false);
-  assert.equal(canProcessRefundFor(manager), false);
+  assert.equal(canCancelAdmissionFor(manager, 'stf-x'), false);
+  assert.equal(canProcessRefundFor(manager, 'stf-x'), false);
   perms.admissions.delete = true;
-  assert.equal(canCancelAdmissionFor(manager), true);
-  assert.equal(canProcessRefundFor(manager), false);
+  assert.equal(canCancelAdmissionFor(manager, 'stf-x'), true);
+  assert.equal(canProcessRefundFor(manager, 'stf-x'), false);
   perms.payments.delete = true;
-  assert.equal(canProcessRefundFor(manager), true);
+  assert.equal(canProcessRefundFor(manager, 'stf-x'), true);
   const defaults = { id: 'm2', role: 'Manager', status: 'Active', permissions: getDefaultPermissionsForRole('Manager') };
-  assert.equal(canCancelAdmissionFor(defaults), false);
-  assert.equal(canProcessRefundFor(defaults), true);
+  assert.equal(canCancelAdmissionFor(defaults, 'stf-x'), false);
+  assert.equal(canProcessRefundFor(defaults, 'stf-x'), true);
 });
 
 test('legacy canCancelAdmission flag still works; inactive staff denied', () => {
-  assert.equal(canCancelAdmissionFor({ role: 'Librarian', permissions: { canCancelAdmission: true } }), true);
-  assert.equal(canCancelAdmissionFor({ role: 'Admin', status: 'Inactive' }), false);
+  assert.equal(canCancelAdmissionFor({ role: 'Librarian', permissions: { canCancelAdmission: true } }, 'stf-x'), true);
+  assert.equal(canCancelAdmissionFor({ role: 'Admin', status: 'Inactive' }, 'stf-x'), false);
 });
 
 test('StudentManager uses granular permissions instead of legacy flags', () => {
@@ -64,7 +64,7 @@ test('StudentManager uses granular permissions instead of legacy flags', () => {
 
 test('LibraryContext grants owner session without staff record and records refund mode', () => {
   const ctx = read('../src/context/LibraryContext.jsx');
-  assert.match(ctx, /if \(!staff\) return !lockedStaffId;/);
+  assert.match(ctx, /if \(!lockedStaffId && staff === currentStaff\) return true;/);
   assert.match(ctx, /cancelAdmission = \(studentId, reason, refundAmount = 0, refundMethod = 'Cash'\)/);
   assert.match(ctx, /method: normalizeRefundMethod\(refundMethod\)/);
 });
@@ -154,4 +154,19 @@ test('modal shows paid badge and refund-out-of-paid line with exceed warning', (
   assert.match(m, /Exceeds \{formatRupees\(paid\)\} paid/);
   assert.match(sm, /paidTotal=\{/);
   assert.match(sm, /studentTotalPaid\(st, payments\)/);
+});
+
+test('owner / super admin session keeps cancel + refund even when currentStaff is a restricted staff member', () => {
+  const restricted = { id: 'stf-2', role: 'Librarian', status: 'Active', permissions: createEmptyPermissions() };
+  assert.equal(canCancelAdmissionFor(restricted, null), true);
+  assert.equal(canProcessRefundFor(restricted, null), true);
+  // Real staff login stays strictly limited.
+  assert.equal(canCancelAdmissionFor(restricted, 'stf-2'), false);
+  assert.equal(canProcessRefundFor(restricted, 'stf-2'), false);
+  assert.equal(canCancelAdmissionFor({ ...restricted, role: 'Admin', status: 'Inactive' }, 'stf-2'), false);
+  const granted = createEmptyPermissions();
+  granted.admissions.delete = true;
+  granted.payments.approve = true;
+  assert.equal(canCancelAdmissionFor({ ...restricted, permissions: granted }, 'stf-2'), true);
+  assert.equal(canProcessRefundFor({ ...restricted, permissions: granted }, 'stf-2'), true);
 });

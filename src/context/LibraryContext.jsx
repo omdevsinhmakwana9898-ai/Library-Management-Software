@@ -2454,8 +2454,11 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
 
   // Central Staff & Action Authorization Checker
   const hasPermission = (moduleName, actionName = 'view', staff = currentStaff) => {
-    // Library owner session (not signed in as a staff member) with no staff record keeps full access.
-    if (!staff) return !lockedStaffId;
+    // Owner / Super Admin session (not signed in as a staff member) always has full access,
+    // even when currentStaff points at staffMembers[0] or another non-Admin staff record.
+    // An explicitly passed staff record is still evaluated against that staff member.
+    if (!lockedStaffId && staff === currentStaff) return true;
+    if (!staff) return false;
     if (staff.status === 'Inactive') return false;
     return staffAllows(staff.permissions, staff.role, moduleName, actionName);
   };
