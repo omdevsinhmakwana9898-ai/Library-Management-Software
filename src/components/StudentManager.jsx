@@ -42,6 +42,7 @@ import { cycleConfig, effectiveCycleConfig, cycleFor, addDays, bridgeCharge, ali
 import { DurationEntry, DurationModeToggle } from './DurationEntry';
 import { isAdmissionVoid } from '../utils/admissionVoid.js';
 import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
+import { planMatchesSeatType } from '../utils/planSeatTypes';
 import { WaitingList } from './enquiry/WaitingList';
 import { useWaitingEnquiryCount } from './enquiry/useWaitingEnquiryCount';
 import { badgeCount } from '../utils/enquiry';
@@ -2051,7 +2052,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   p.active !== false &&
                   (!p.branchId || p.branchId === 'all' || p.branchId === selectedStudent.branchId) &&
                   (!Array.isArray(p.sectionIds) || planAppliesToSection(p, selectedStudent.sectionId)) &&
-                  (!p.seatTypeId || p.seatTypeId === selectedStudent.seatTypeId || areSeatTypesEquivalent(seatTypes, p.seatTypeId, selectedStudent.seatTypeId))
+                  planMatchesSeatType(p, selectedStudent.seatTypeId, seatTypes, { allowUnlinked: true })
                 );
 
                 const handlePlanSelect = (pId) => {

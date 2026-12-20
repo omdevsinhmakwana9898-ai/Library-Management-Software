@@ -14,6 +14,8 @@ import { cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle } from '..
 import { PlanDurationFields } from './PlanDurationFields';
 import { PlanPricingFields } from './PlanPricingFields';
 import { scopedStorage } from '../utils/tenantCache';
+import { getPlanSeatTypeIds, withPlanSeatTypeIds, getPlanSeatTypeNames } from '../utils/planSeatTypes';
+import { SeatTypeMultiPicker } from './SeatTypeMultiPicker';
 // Issue #2: the wizard draft belongs to the current library only.
 const localStorage = scopedStorage;
 
@@ -327,8 +329,8 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
         if (!p.shiftIds || p.shiftIds.length === 0) {
           return toast.error(`Plan "${p.name}" has no shifts selected. Check at least one shift.`);
         }
-        if (!p.seatTypeId) {
-          return toast.error(`Plan "${p.name}" must be linked to a Seat Type.`);
+        if (getPlanSeatTypeIds(p).length === 0) {
+          return toast.error(`Plan "${p.name}" must be linked to at least one Seat Type.`);
         }
       }
     }
@@ -1062,6 +1064,7 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
                       id: `pl-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
                       name: tpl.name,
                       seatTypeId: currentScopeSeatTypes[0]?.id || tempSeatTypes[0]?.id,
+                      seatTypeIds: [currentScopeSeatTypes[0]?.id || tempSeatTypes[0]?.id].filter(Boolean),
                       shiftIds: currentScopeShifts.map(s => s.id),
                       branchId: undefined,
                       sectionId: undefined,
@@ -1089,30 +1092,28 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
               const cycle = p.billingCycle?.mode ? effectiveCycleConfig(settings, p) : cycleConfig(settings);
               return (
               <div key={p.id} style={{ background: '#f8fafc', border: '1px solid var(--border-light)', borderRadius: '8px', padding: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-                  <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label" style={{ fontSize: '11px' }}>Plan Name</label>
-                      <input 
-                        className="form-input" 
-                        value={p.name} 
-                        onChange={e => setTempPlans(tempPlans.map(item => item.id === p.id ? { ...item, name: e.target.value } : item))} 
-                      />
-                    </div>
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label" style={{ fontSize: '11px' }}>Seat Type</label>
-                      <select 
-                        className="form-select" 
-                        value={p.seatTypeId || ''} 
-                        onChange={e => setTempPlans(tempPlans.map(item => item.id === p.id ? { ...item, seatTypeId: e.target.value } : item))}
-                      >
-                        {currentScopeSeatTypes.map(st => <option key={st.id} value={st.id}>{st.name}</option>)}
-                      </select>
-                    </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '12px' }}>
+                  <div className="form-group" style={{ marginBottom: 0, flex: 1, minWidth: 0 }}>
+                    <label className="form-label" style={{ fontSize: '11px' }}>Plan Name</label>
+                    <input 
+                      className="form-input" 
+                      value={p.name} 
+                      onChange={e => setTempPlans(tempPlans.map(item => item.id === p.id ? { ...item, name: e.target.value } : item))} 
+                    />
                   </div>
-                  <button type="button" className="btn btn-ghost" style={{ color: '#ef4444', marginLeft: '12px' }} onClick={() => setTempPlans(tempPlans.filter(item => item.id !== p.id))}>
+                  <button type="button" className="btn btn-ghost" style={{ color: '#ef4444', marginTop: '18px', flexShrink: 0 }} onClick={() => setTempPlans(tempPlans.filter(item => item.id !== p.id))}>
                     <Trash2 size={16} />
                   </button>
+                </div>
+
+                {/* Seat Types (multi-select) */}
+                <div style={{ marginBottom: '12px' }}>
+                  <SeatTypeMultiPicker
+                    compact
+                    seatTypes={currentScopeSeatTypes}
+                    value={getPlanSeatTypeIds(p)}
+                    onChange={(ids) => setTempPlans(tempPlans.map(item => item.id === p.id ? withPlanSeatTypeIds(item, ids) : item))}
+                  />
                 </div>
 
                 {/* Applicable Shifts */}
@@ -1191,6 +1192,7 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
                 id: `pl-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
                 name: "New Fee Plan",
                 seatTypeId: currentScopeSeatTypes[0]?.id || tempSeatTypes[0]?.id,
+                seatTypeIds: [currentScopeSeatTypes[0]?.id || tempSeatTypes[0]?.id].filter(Boolean),
                 shiftIds: currentScopeShifts.map(s => s.id),
                 branchId: undefined,
                 sectionId: undefined,
@@ -1350,6 +1352,9 @@ export const SetupWizard = ({ isOpen = true, onClose, isEditMode = false }) => {
                                       <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '999px', background: '#e0e7ff', color: '#3730a3', overflowWrap: 'anywhere' }}>
                                         <Clock size={9} style={{ verticalAlign: '-1px', marginRight: '3px' }} />{planShiftLabel(p)}
                                       </span>
+                                      {getPlanSeatTypeNames(p, tempSeatTypes).map(n => (
+                                        <span key={n} style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '999px', background: '#fef3c7', color: '#92400e', overflowWrap: 'anywhere' }}>{n}</span>
+                                      ))}
                                       {planPriceLabel(p) && (
                                         <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '999px', background: '#dcfce7', color: '#166534' }}>{planPriceLabel(p)}</span>
                                       )}

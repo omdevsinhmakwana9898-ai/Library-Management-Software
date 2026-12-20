@@ -6,6 +6,7 @@ import { api, createSyncQueue, LOCKED_CONFIG_COLLECTIONS, SYNCED_COLLECTIONS } f
 import { getDefaultPermissionsForRole, syncLegacyPermissions, staffAllows, sanitizeStaffPermissions, staffLockedBranchId, staffAllowedBranchIds } from '../utils/staffPermissions';
 import { isShiftInPlan, resolveCanonicalShift, getCanonicalShifts, normalizeShiftName, shiftsOverlap } from '../utils/shiftUtils';
 import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
+import { getPlanSeatTypeIds, planMatchesSeatType } from '../utils/planSeatTypes';
 import { buildAdmissionVoid } from '../utils/admissionVoid.js';
 import { buildRenewalVoid, markPaymentVoided } from '../utils/paymentVoid.js';
 import { todayIST, validatePaidOn, applyRenewalToStudent, formatDate } from '../utils/dateUtils';
@@ -187,10 +188,11 @@ export const reconcileSeatTypes = ({ savedSeatTypes, seats = [], plans = [], stu
 
   // From plans:
   (plans || []).forEach(p => {
-    if (p && p.seatTypeId && !referencedMap.has(p.seatTypeId) && !currentMap.has(p.seatTypeId)) {
+    getPlanSeatTypeIds(p).forEach(planStId => {
+    if (p && planStId && !referencedMap.has(planStId) && !currentMap.has(planStId)) {
       const isNonFixed = p.name?.toLowerCase().includes('non');
-      referencedMap.set(p.seatTypeId, {
-        id: p.seatTypeId,
+      referencedMap.set(planStId, {
+        id: planStId,
         name: isNonFixed ? 'Non-Fixed' : 'Fixed',
         allocationMode: isNonFixed ? 'Non-Fixed' : 'Fixed',
         capacityMode: isNonFixed ? 'Unlimited' : null,
@@ -200,6 +202,7 @@ export const reconcileSeatTypes = ({ savedSeatTypes, seats = [], plans = [], stu
         libraryId: p.libraryId || libId
       });
     }
+    });
   });
 
   // Merge recovered seat types into current map
@@ -221,7 +224,7 @@ export const reconcileSeatTypes = ({ savedSeatTypes, seats = [], plans = [], stu
   const filtered = allCurrent.filter(st => {
     if (st.id === 'st1' || st.id === 'st2') {
       const seatRef = (seats || []).some(s => s.seatTypeId === st.id);
-      const planRef = (plans || []).some(p => p.seatTypeId === st.id);
+      const planRef = (plans || []).some(p => getPlanSeatTypeIds(p).includes(st.id));
       const studentRef = (students || []).some(s => s.seatTypeId === st.id);
 
       if (!seatRef && !planRef && !studentRef && hasRealUserSeatTypes) {
@@ -1330,8 +1333,8 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       if (branchId && branchId !== 'all' && p.branchId && p.branchId !== 'all' && p.branchId !== branchId) return false;
       if (!planAppliesToSection(p, sectionId)) return false;
       // Requirement #9: "Seat: Any" must NOT bypass seat type relationship. Every plan must explicitly match a valid seat type!
-      if (!p.seatTypeId) return false;
-      if (seatTypeId && p.seatTypeId !== seatTypeId && !areSeatTypesEquivalent(seatTypes, p.seatTypeId, seatTypeId)) return false;
+      if (getPlanSeatTypeIds(p).length === 0) return false;
+      if (!planMatchesSeatType(p, seatTypeId, seatTypes)) return false;
       if (shiftId) {
         if (!isShiftInPlan(shifts, p, shiftId)) return false;
       }
@@ -1555,6 +1558,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         sectionId: p.sectionId ? sectionMap[p.sectionId] : undefined,
         ...(Array.isArray(p.sectionIds) ? { sectionIds: p.sectionIds.map(id => sectionMap[id] || id) } : {}),
         seatTypeId: p.seatTypeId ? seatTypeMap[p.seatTypeId] : undefined,
+        ...(Array.isArray(p.seatTypeIds) ? { seatTypeIds: p.seatTypeIds.map(id => seatTypeMap[id] || id) } : {}),
         shiftIds: remappedShiftIds,
         libraryId: settings.libraryId
       };
@@ -1686,7 +1690,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
 
     // 5. Plans with missing or unknown seat types
     plans.forEach(p => {
-      if (!p.seatTypeId || !seatTypes.some(st => st.id === p.seatTypeId)) {
+      if (getPlanSeatTypeIds(p).length === 0 || !getPlanSeatTypeIds(p).some(id => seatTypes.some(st => st.id === id))) {
         issues.push({
           issueType: 'PLAN_MISSING_SEAT_TYPE',
           type: 'error',
@@ -1799,7 +1803,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         alert(`Configuration Conflict: Plan "${plan.name}" does not belong to the selected section.`);
         return null;
       }
-      if (plan.seatTypeId && studentData.seatTypeId && plan.seatTypeId !== studentData.seatTypeId) {
+      if (getPlanSeatTypeIds(plan).length > 0 && studentData.seatTypeId && !getPlanSeatTypeIds(plan).includes(studentData.seatTypeId)) {
         alert(`Configuration Conflict: Plan "${plan.name}" is not compatible with the selected seat type.`);
         return null;
       }
@@ -2747,7 +2751,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
 
   // 🧪 Random Test Student Generator (Development / Testing Tool)
   const generateTestStudents = (requestedCount = 25, options = { branchScope: 'all' }) => {
-    const activePlans = plans.filter(p => p.active !== false && p.shiftIds && p.shiftIds.length > 0 && p.seatTypeId);
+    const activePlans = plans.filter(p => p.active !== false && p.shiftIds && p.shiftIds.length > 0 && getPlanSeatTypeIds(p).length > 0);
     const activeShifts = shifts.filter(sh => sh.active !== false);
 
     if (activePlans.length === 0 || activeShifts.length === 0 || seatTypes.length === 0) {
@@ -2805,7 +2809,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       const targetSectionId = Array.isArray(plan.sectionIds)
         ? (plan.sectionIds.find(id => sections.some(sec => sec.id === id)) || sections[0]?.id || undefined)
         : (plan.sectionId && plan.sectionId !== 'all' ? plan.sectionId : (sections[0]?.id || undefined));
-      const st = seatTypes.find(t => t.id === plan.seatTypeId);
+      const st = getPlanSeatTypeIds(plan).map(id => seatTypes.find(t => t.id === id)).find(Boolean);
 
       if (!st) {
         skippedReasons.push(`Plan "${plan.name}" references an unknown seat type.`);

@@ -22,6 +22,8 @@ import {
   isAdminStaffRole,
 } from '../utils/staffPermissions';
 import { getCanonicalSeatTypes } from '../utils/seatTypeUtils';
+import { getPlanSeatTypeIds, withPlanSeatTypeIds, getPlanSeatTypeNames } from '../utils/planSeatTypes';
+import { SeatTypeMultiPicker } from './SeatTypeMultiPicker';
 import { cycleConfig, effectiveCycleConfig, normalizePlanBillingCycle, CYCLE_MODE_LABELS } from '../utils/billingCycle';
 import { compileDurationPricing, defaultTiers, durationUnitForCycle, formatDurationLabel, inferUnitPrice, planPricingUnit } from '../utils/pricingCalculator';
 import { DEFAULT_EXPIRED_PERIOD_DAYS } from '../utils/subscriptionLifecycle.js';
@@ -100,7 +102,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       const targetName = sh?.name || settingsAction.recordName || 'Shift';
       setPlanName(`${targetName} Plan`);
       setPlanShiftIds([settingsAction.recordId]);
-      setPlanSeatTypeId(seatTypes[0]?.id || '');
+      setPlanSeatTypeIds(seatTypes[0]?.id ? [seatTypes[0].id] : []);
       setPlanCycle(cycleConfig(settings));
       setPlanCycleCustom(true);
       setEditingPlanId(null);
@@ -113,7 +115,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       if (plan) {
         setEditingPlanId(plan.id);
         setPlanName(plan.name);
-        setPlanSeatTypeId(plan.seatTypeId || seatTypes[0]?.id || '');
+        setPlanSeatTypeIds(getPlanSeatTypeIds(plan).length ? getPlanSeatTypeIds(plan) : (seatTypes[0]?.id ? [seatTypes[0].id] : []));
         setPlanSectionId(plan.sectionId || '');
         setPlanShiftIds(plan.shiftIds || []);
         const savedCycle = plan.billingCycle?.mode ? effectiveCycleConfig(settings, plan) : cycleConfig(settings);
@@ -226,7 +228,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
   const [editingPlanId, setEditingPlanId] = useState(null);
   const [planName, setPlanName] = useState('');
-  const [planSeatTypeId, setPlanSeatTypeId] = useState(seatTypes[0]?.id || '');
+  const [planSeatTypeIds, setPlanSeatTypeIds] = useState(seatTypes[0]?.id ? [seatTypes[0].id] : []);
   const [planSectionId, setPlanSectionId] = useState('');
   // Setup Wizard Step 7 assignments (plan.sectionIds). null = plan has no explicit list.
   const [planSectionIds, setPlanSectionIds] = useState(null);
@@ -422,7 +424,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const handleOpenAddPlan = () => {
     setEditingPlanId(null);
     setPlanName('');
-    setPlanSeatTypeId(seatTypes[0]?.id || '');
+    setPlanSeatTypeIds(seatTypes[0]?.id ? [seatTypes[0].id] : []);
     setPlanSectionId('');
     setPlanSectionIds(null);
     setPlanSectionIdsInitial(null);
@@ -439,7 +441,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const handleEditPlan = (p) => {
     setEditingPlanId(p.id);
     setPlanName(p.name || '');
-    setPlanSeatTypeId(p.seatTypeId || seatTypes[0]?.id || '');
+    setPlanSeatTypeIds(getPlanSeatTypeIds(p).length ? getPlanSeatTypeIds(p) : (seatTypes[0]?.id ? [seatTypes[0].id] : []));
     setPlanSectionId(p.sectionId || '');
     if (Array.isArray(p.sectionIds)) {
       const eff = planEffectiveSectionIds(p, sections, branches);
@@ -462,7 +464,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const handleSavePlan = (e) => {
     e.preventDefault();
     if (!planName.trim()) return toast.error('Plan name is required.');
-    if (!planSeatTypeId) return toast.error('Please assign a Seat Type to this plan.');
+    if (planSeatTypeIds.length === 0) return toast.error('Please assign at least one Seat Type to this plan.');
     if (planShiftIds.length === 0) return toast.error('Assign at least one shift to this plan.');
     const billingCycle = (editingPlanId ? planCycleCustom : true)
       ? normalizePlanBillingCycle(planCycle)
@@ -471,17 +473,16 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
     if (editingPlanId) {
       setPlans(prev => prev.map(p => {
         if (p.id !== editingPlanId) return p;
-        const next = {
+        const next = withPlanSeatTypeIds({
           ...p,
           name: planName.trim(),
-          seatTypeId: planSeatTypeId,
           // Plans with explicit Step 7 assignments keep their legacy sectionId untouched.
           sectionId: Array.isArray(p.sectionIds) ? p.sectionId : (planSectionId || undefined),
           shiftIds: planShiftIds,
           unitPrice: planUnitPrice,
           durationPricing: planPricing,
           ...(billingCycle ? { billingCycle } : {}),
-        };
+        }, planSeatTypeIds);
         if (durationUnitForCycle(planCycle?.mode) === 'month') next.monthlyPrice = planUnitPrice;
         else delete next.monthlyPrice;
         return next;
@@ -489,10 +490,9 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       setEditingPlanId(null);
       toast.success('Fee Plan updated.');
     } else {
-      const newPlan = {
+      const newPlan = withPlanSeatTypeIds({
         id: `pl-${Date.now()}`,
         name: planName.trim(),
-        seatTypeId: planSeatTypeId,
         sectionId: planSectionId || scope.resolvedSectionId || undefined,
         shiftIds: planShiftIds,
         unitPrice: planUnitPrice,
@@ -502,7 +502,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
         branchId: selectedBranchId !== 'all' ? selectedBranchId : (scope.resolvedBranchId || undefined),
         libraryId: settings.libraryId,
         active: true
-      };
+      }, planSeatTypeIds);
       setPlans(prev => [...prev, newPlan]);
       toast.success('Fee Plan created.');
     }
@@ -1052,7 +1052,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                       onClick={() => {
                         setPlanName(`${sh.name} Plan`);
                         setPlanShiftIds([sh.id]);
-                        setPlanSeatTypeId(seatTypes[0]?.id || '');
+                        setPlanSeatTypeIds(seatTypes[0]?.id ? [seatTypes[0].id] : []);
                         setActiveTab('config');
                         toast.success(`Prepared Plan for "${sh.name}". Scroll to Plans below to save.`);
                       }}
@@ -1197,7 +1197,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
             {displayedPlans.map(p => {
               const applicableShifts = shifts.filter(sh => p.shiftIds?.includes(sh.id));
-              const linkedSeatType = seatTypes.find(st => st.id === p.seatTypeId);
+              const linkedSeatTypeNames = getPlanSeatTypeNames(p, seatTypes);
               return (
                 <div key={p.id} style={{ padding: '16px', background: '#f8fafc', border: '1px solid var(--border-light)', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -1210,8 +1210,8 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                           </span>
                         )}
                       </div>
-                      <span style={{ fontSize: '12px', color: linkedSeatType ? 'var(--text-secondary)' : '#dc2626', fontWeight: linkedSeatType ? 400 : 600 }}>
-                        Seat Type: {linkedSeatType ? linkedSeatType.name : '⚠️ Missing Seat Type'}
+                      <span style={{ fontSize: '12px', color: linkedSeatTypeNames.length ? 'var(--text-secondary)' : '#dc2626', fontWeight: linkedSeatTypeNames.length ? 400 : 600 }}>
+                        {linkedSeatTypeNames.length > 1 ? 'Seat Types' : 'Seat Type'}: {linkedSeatTypeNames.length ? linkedSeatTypeNames.join(', ') : '⚠️ Missing Seat Type'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', gap: '6px' }}>
@@ -2879,13 +2879,18 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                   <input className="form-input" placeholder="e.g. Standard Full Day" value={planName} onChange={e => setPlanName(e.target.value)} required />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontSize: '12px', fontWeight: 600 }}>Seat Type *</label>
-                    <select className="form-select" value={planSeatTypeId} onChange={e => setPlanSeatTypeId(e.target.value)} required>
-                      {getCanonicalSeatTypes(seatTypes).map(st => <option key={st.id} value={st.id}>{st.name} ({st.allocationMode})</option>)}
-                    </select>
-                  </div>
+                <SeatTypeMultiPicker
+                  seatTypes={(() => {
+                    const canon = getCanonicalSeatTypes(seatTypes);
+                    // Keep any already-linked seat type visible even if it is a non-canonical duplicate.
+                    const extra = planSeatTypeIds.filter(id => !canon.some(st => st.id === id)).map(id => seatTypes.find(st => st.id === id)).filter(Boolean);
+                    return [...canon, ...extra];
+                  })()}
+                  value={planSeatTypeIds}
+                  onChange={setPlanSeatTypeIds}
+                />
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '12px' }}>
 
                   {Array.isArray(planSectionIds) ? (
                   <div className="form-group" style={{ marginBottom: 0 }}>
