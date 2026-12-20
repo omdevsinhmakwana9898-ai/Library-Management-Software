@@ -160,7 +160,7 @@ export function MySoftwarePlanModal({ onClose }) {
                 <h3 className="sub-card-title">Change plan</h3>
               </div>
               {hasYearly && (
-                <div className="sub-segment" role="group" aria-label="Billing interval" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                <div className="sub-segment sub-segment-2" role="group" aria-label="Billing interval">
                   <button type="button" className="sub-segment-btn" aria-pressed={interval !== 'year'} onClick={() => setInterval('month')}>Monthly</button>
                   <button type="button" className="sub-segment-btn" aria-pressed={interval === 'year'} onClick={() => setInterval('year')}>Yearly</button>
                 </div>

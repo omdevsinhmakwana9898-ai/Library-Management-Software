@@ -776,3 +776,8 @@
 }
 .sub-danger-title { color: #B91C1C; }
 .sub-divider { border: 0; border-top: 1px solid #E2E8F0; margin: 0; }
+
+/* Two-option Monthly / Yearly toggle (class-based: global mobile CSS forces inline grid styles to one column). */
+.sub-segment.sub-segment-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
