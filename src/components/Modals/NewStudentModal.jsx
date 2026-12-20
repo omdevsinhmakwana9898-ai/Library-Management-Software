@@ -11,6 +11,7 @@ import { paymentReferenceError } from '../../utils/paymentReference';
 import { ReferenceField } from '../ReferenceField';
 import { DateField } from '../DateField';
 import { joiningDateMax, periodEndDate, periodEndWithExtraDays, validateJoiningDate, validatePaidOn } from '../../utils/dateUtils';
+import { formatPreSubmitSummary } from '../../utils/entryCorrection';
 import { cycleConfig, effectiveCycleConfig, firstAdmissionCharge, alignedAdmissionQuote, durationWithAddonQuote, customDatesQuote, formatPriceBreakdown, addDays } from '../../utils/billingCycle';
 import { DurationEntry, DurationModeToggle } from '../DurationEntry';
 import { saveDocumentBlobNow, deleteDocumentBlob, getDocumentBlob } from '../../utils/idbStorage';
@@ -1450,6 +1451,40 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
           </div>
         </div>
 
+        {!isCapacityFull && (() => {
+          const previewStart = joiningDate || todayStr;
+          const previewPlan = plans.find(p => p.id === planId);
+          const previewExpiry = admitDurationMode === 'endDate'
+            ? admitCustomEnd
+            : periodEndWithExtraDays(
+                previewStart,
+                Number(durationMonths || 1) + Number(admitAddonMonths || 0),
+                Number(admitAddonDays || 0),
+                { cycle: effectiveCycleConfig(settings, previewPlan) }
+              );
+          const summaryText = formatPreSubmitSummary({
+            durationMonths: admitDurationMode === 'plan' ? Number(durationMonths || 1) + Number(admitAddonMonths || 0) : 0,
+            expiryDate: previewExpiry,
+            netTotal: netPayable,
+            paymentMethod,
+          });
+          return (
+            <div
+              data-testid="admission-pre-submit-summary"
+              style={{
+                padding: '8px 16px',
+                background: '#eff6ff',
+                borderTop: '1px solid #bfdbfe',
+                fontSize: '12px',
+                fontWeight: 600,
+                color: '#1e3a8a',
+                textAlign: 'center',
+              }}
+            >
+              {summaryText}
+            </div>
+          );
+        })()}
         <div className="modal-footer" style={{ borderTop: '1px solid var(--border-light)', padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             {isCapacityFull && (

@@ -10,6 +10,7 @@ import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
 import { getPlanSeatTypeIds, planMatchesSeatType } from '../utils/planSeatTypes';
 import { buildAdmissionVoid } from '../utils/admissionVoid.js';
 import { buildRenewalVoid, markPaymentVoided } from '../utils/paymentVoid.js';
+import { DEFAULT_ENTRY_CORRECTION_WINDOW_DAYS, canCorrectEntry, buildEntryCorrection, markPaymentVoidedCorrected } from '../utils/entryCorrection.js';
 import { todayIST, validatePaidOn, applyRenewalToStudent, formatDate } from '../utils/dateUtils';
 import { periodSnapshots, holdsDesk, NEW_LIBRARY_GRACE_DAYS, DEFAULT_EXPIRED_PERIOD_DAYS } from '../utils/subscriptionLifecycle.js';
 import { countPlanStudents, studentLimitExceededCopy, cachedStudentLimit, rememberPlanLimits } from '../utils/planLimitCopy';
@@ -52,6 +53,7 @@ const INITIAL_SETTINGS = {
   idProofDeadlineDays: 7,
   gracePeriodDays: NEW_LIBRARY_GRACE_DAYS,
   expiredPeriodDays: DEFAULT_EXPIRED_PERIOD_DAYS,
+  entryCorrectionWindowDays: DEFAULT_ENTRY_CORRECTION_WINDOW_DAYS,
   billingMode: "Anniversary", // 'Anniversary' | 'CalendarMonth'
   calendarBillingDay: 1,
   isSetupComplete: false,
@@ -871,6 +873,24 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   };
   const syncNowRef = useRef(syncNow);
   syncNowRef.current = syncNow;
+
+  // Push this browser's pending saves (payments first, then students) to the server now,
+  // instead of waiting for the 400ms debounce. Used before a server-side action reads the new receipt.
+  const flushPendingSync = async (keys = ['payments', 'students']) => {
+    const sync = syncRef.current;
+    if (!sync?.isEnabled()) return false;
+    // Let React commit the latest state (and queue it) before flushing.
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 30));
+    let ok = true;
+    for (const key of keys) {
+      const value = latestStateRef.current?.[key];
+      if (value === undefined) continue;
+      try { await sync.flush(key, value); } catch { ok = false; }
+      if (sync.isDirty(key)) ok = false;
+    }
+    return ok;
+  };
 
   useEffect(() => {
     if (backendStatus !== 'online') return undefined;
@@ -2554,6 +2574,76 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
     return true;
   };
 
+  const correctAdmissionOrRenewalEntry = async (studentId, renewalId, corrections) => {
+    const student = students.find(s => s.id === studentId);
+    if (!student) return { error: 'NOT_FOUND', message: 'Student not found.' };
+
+    const targetRenewal = (student.renewalHistory || []).find(r => r && r.renewalId === renewalId);
+    if (!targetRenewal) return { error: 'NOT_FOUND', message: 'Entry not found.' };
+
+    const perm = canCorrectEntry({
+      staff: currentStaff,
+      isOwner: !lockedStaffId,
+      entryDate: targetRenewal.paidOn || targetRenewal.date || targetRenewal.startDate,
+      today: todayStr,
+      windowDays: settings.entryCorrectionWindowDays,
+    });
+    if (!perm.allowed) {
+      toast.error(perm.reason || 'Permission denied: You cannot correct this entry.');
+      return { error: 'PERMISSION_DENIED', message: perm.reason || 'Permission denied.' };
+    }
+
+    const newReceiptNo = await reserveSeriesId('receipt');
+    const staffName = feeCollector().staffName || currentStaff?.name || (authUser?.name || 'Admin');
+    const existingPayment = payments.find(p => p && targetRenewal.receiptNo && p.receiptNo === targetRenewal.receiptNo) || null;
+
+    const built = buildEntryCorrection({
+      student,
+      renewalId,
+      corrections,
+      newReceiptNo,
+      today: todayStr,
+      staffName,
+      existingPayment,
+    });
+    if (built.error) {
+      toast.error(built.error);
+      return { error: 'INVALID', message: built.error };
+    }
+
+    const targetBranch = branches.find(b => b.id === student.branchId);
+    const stampedReplacement = stampPaymentReference({
+      ...built.replacementPayment,
+      branchName: built.replacementPayment.branchName || (targetBranch ? targetBranch.name : (settings.name || 'Main Branch')),
+      branchCode: built.replacementPayment.branchCode || (targetBranch ? targetBranch.code : 'BR'),
+      ...feeCollector(),
+    });
+
+    const finalStudentUpdates = {
+      ...built.studentUpdates,
+      paymentHistory: (built.studentUpdates.paymentHistory || []).map(p =>
+        p.receiptNo === stampedReplacement.receiptNo ? stampedReplacement : p
+      ),
+    };
+
+    setStudents(prev => prev.map(s => (s.id === studentId ? { ...s, ...finalStudentUpdates } : s)));
+    setPayments(prev => [
+      stampedReplacement,
+      ...prev.map(p =>
+        built.oldReceiptNo && p.receiptNo === built.oldReceiptNo
+          ? markPaymentVoidedCorrected(p, { today: todayStr, staffName, replacedByReceiptNo: stampedReplacement.receiptNo })
+          : p
+      ),
+    ]);
+
+    return {
+      success: true,
+      ...built,
+      replacementPayment: stampedReplacement,
+      studentUpdates: finalStudentUpdates,
+    };
+  };
+
   const updateStudentDetails = (studentId, details) => {
     if (!hasPermission('students', 'edit')) {
       toast.error('Permission Denied: You do not have permission to update student details.');
@@ -3077,6 +3167,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       isRefreshing,
       refreshData,
       syncNow,
+      flushPendingSync,
       readOnly,
       lockedStaffId,
       // Central helpers
@@ -3126,6 +3217,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       archiveStudent,
       cancelAdmission,
       cancelRenewalTransaction,
+      correctAdmissionOrRenewalEntry,
       restoreStudent,
       permanentlyDeleteStudent,
       clearArchivedHistory,

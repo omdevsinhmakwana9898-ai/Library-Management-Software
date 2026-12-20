@@ -202,6 +202,9 @@ export const getDefaultPermissionsForRole = (role) => {
     perms.staff = { view: false, create: false, edit: false, delete: false, approve: false, manage: false };
   }
 
+  // Default Correct Entry mode: Admin & Manager -> 'always', all other staff -> 'window'
+  perms.entryCorrectionMode = (role === 'Admin' || role === 'Manager') ? 'always' : 'window';
+
   // Populate legacy boolean flags for backward compatibility
   return syncLegacyPermissions(perms);
 };

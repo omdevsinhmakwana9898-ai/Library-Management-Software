@@ -21,6 +21,12 @@ import {
   resolveStaffBranchId, resolveStaffBranchIds, showStaffBranchSelector, isMultiBranchStaffRole,
   isAdminStaffRole,
 } from '../utils/staffPermissions';
+import {
+  CORRECTION_WINDOW_PRESETS,
+  normalizeCorrectionWindowDays,
+  getStaffEntryCorrectionMode,
+  defaultEntryCorrectionModeForRole,
+} from '../utils/entryCorrection';
 import { getCanonicalSeatTypes } from '../utils/seatTypeUtils';
 import { getPlanSeatTypeIds, withPlanSeatTypeIds, getPlanSeatTypeNames } from '../utils/planSeatTypes';
 import { SeatTypeMultiPicker } from './SeatTypeMultiPicker';
@@ -160,7 +166,8 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
     staffCanEditAmount: settings.staffCanEditAmount === true,
     idProofRequirement: settings.idProofRequirement || 'Required',
     idProofDeadlineDays: settings.idProofDeadlineDays ?? 7,
-    paymentProofMode: settings.paymentProofMode || 'OPTIONAL'
+    paymentProofMode: settings.paymentProofMode || 'OPTIONAL',
+    entryCorrectionWindowDays: normalizeCorrectionWindowDays(settings.entryCorrectionWindowDays)
   });
 
   const [idSeriesForm, setIdSeriesForm] = useState(() => normalizeIdSeries(settings.idSeries));
@@ -194,7 +201,8 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       staffCanEditAmount: settings.staffCanEditAmount === true,
       idProofRequirement: settings.idProofRequirement || 'Required',
       idProofDeadlineDays: settings.idProofDeadlineDays ?? 7,
-    paymentProofMode: settings.paymentProofMode || 'OPTIONAL'
+    paymentProofMode: settings.paymentProofMode || 'OPTIONAL',
+      entryCorrectionWindowDays: normalizeCorrectionWindowDays(settings.entryCorrectionWindowDays)
     });
     setIdSeriesForm(normalizeIdSeries(settings.idSeries));
   }, [settings]);
@@ -297,6 +305,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const [isPermMatrixModalOpen, setIsPermMatrixModalOpen] = useState(false);
   const [targetPermStaffId, setTargetPermStaffId] = useState(null);
   const [tempPermissions, setTempPermissions] = useState({});
+  const [tempEntryCorrectionMode, setTempEntryCorrectionMode] = useState('window');
   useTabReselect('settings', () => {
     // Setting forms and dialogs stay open; only go back from a module screen to the list.
     if (isPlanModalOpen || isShiftModalOpen || isSectionModalOpen || isSeatTypeModalOpen || isBranchModalOpen || isResetModalOpen || isStaffModalOpen || isPermMatrixModalOpen || isSetupWizardOpen) return true;
@@ -335,7 +344,8 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       ...(isOwnerSession ? {
         managerCanEditAmount: !!billingFormData.managerCanEditAmount,
         staffCanEditAmount: !!billingFormData.staffCanEditAmount,
-        paymentProofMode: (billingFormData.paymentProofMode || 'OPTIONAL').toUpperCase()
+        paymentProofMode: (billingFormData.paymentProofMode || 'OPTIONAL').toUpperCase(),
+        entryCorrectionWindowDays: normalizeCorrectionWindowDays(billingFormData.entryCorrectionWindowDays)
       } : {})
     }));
     toast.success('Library branding, contact & billing configuration saved!');
@@ -866,6 +876,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
     if (isWalletBlockedRole(staff.role)) cloned.wallet = emptyModuleActions();
     setAllowAllFinancial(Boolean(currentPerms.allowAllFinancial));
     setTempPermissions(cloned);
+    setTempEntryCorrectionMode(getStaffEntryCorrectionMode(staff));
     setIsPermMatrixModalOpen(true);
   };
 
@@ -922,6 +933,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
       };
     });
     setTempPermissions(cloned);
+    setTempEntryCorrectionMode(defaultEntryCorrectionModeForRole(roleName));
     toast.success(`Loaded preset permissions for "${roleName}"`);
   };
 
@@ -955,7 +967,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
   const handleSavePermMatrix = () => {
     if (!targetPermStaffId) return;
     const ok = updateStaffMember(targetPermStaffId, {
-      permissions: { ...tempPermissions, allowAllFinancial },
+      permissions: { ...tempPermissions, allowAllFinancial, entryCorrectionMode: tempEntryCorrectionMode },
     });
     if (ok) {
       setIsPermMatrixModalOpen(false);
@@ -1795,6 +1807,65 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                       : 'Only the library owner can change this setting or edit proof photos on a saved payment.'}
                   </span>
                 </div>
+                <div className="form-group" data-testid="entry-correction-window-setting" style={{ gridColumn: '1 / -1', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                    <label className="form-label" htmlFor="entry-correction-window-days" style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+                      Staff Entry Correction Window (Days)
+                    </label>
+                    <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '999px', background: '#e0e7ff', color: '#3730a3' }}>
+                      {Number(billingFormData.entryCorrectionWindowDays) === 0
+                        ? 'Disabled for window staff'
+                        : `Default: ${billingFormData.entryCorrectionWindowDays} ${Number(billingFormData.entryCorrectionWindowDays) === 1 ? 'day' : 'days'}`}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '8px' }}>
+                    {CORRECTION_WINDOW_PRESETS.map((preset) => {
+                      const active = Number(billingFormData.entryCorrectionWindowDays) === preset.days;
+                      return (
+                        <button
+                          key={preset.days}
+                          type="button"
+                          disabled={!isOwnerSession}
+                          data-testid={`correction-window-preset-${preset.days}`}
+                          onClick={() => setBillingFormData(p => ({ ...p, entryCorrectionWindowDays: preset.days }))}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: isOwnerSession ? 'pointer' : 'not-allowed',
+                            border: active ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                            background: active ? '#eff6ff' : '#ffffff',
+                            color: active ? '#1d4ed8' : '#334155',
+                            opacity: isOwnerSession ? 1 : 0.65,
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <NumericInput
+                        id="entry-correction-window-days"
+                        data-testid="entry-correction-window-input"
+                        className="form-input"
+                        disabled={!isOwnerSession}
+                        value={billingFormData.entryCorrectionWindowDays}
+                        onChange={(e) => setBillingFormData(p => ({
+                          ...p,
+                          entryCorrectionWindowDays: normalizeCorrectionWindowDays(e.target.value),
+                        }))}
+                        style={{ width: '76px', padding: '5px 8px', fontSize: '12px' }}
+                      />
+                      <span style={{ fontSize: '12px', color: '#475569' }}>days (0–365)</span>
+                    </div>
+                  </div>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', lineHeight: 1.45 }}>
+                    {isOwnerSession
+                      ? 'Owner can always correct wrong admission/renewal entries. Managers default to Always, and other staff can fix typos within this window (set 0 to turn off). You can override any individual staff member in Staff & Roles → Permissions.'
+                      : 'Only the library owner can change the staff entry correction window.'}
+                  </span>
+                </div>
               </div>
 
               {/* Library Identity & Contact Settings */}
@@ -2627,6 +2698,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                         full[m.id] = { view: true, create: true, edit: true, delete: true, approve: true, manage: true };
                       });
                       setTempPermissions(full);
+                      setTempEntryCorrectionMode('always');
                       toast.success('Granted all permissions');
                     }}
                   >
@@ -2642,6 +2714,7 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                         none[m.id] = { view: false, create: false, edit: false, delete: false, approve: false, manage: false };
                       });
                       setTempPermissions(none);
+                      setTempEntryCorrectionMode('off');
                       toast.success('Revoked all permissions');
                     }}
                   >
@@ -2742,6 +2815,68 @@ export const LibrarySettings = ({ settingsAction, onClearSettingsAction, onOpenS
                     );
                   })()}
                 </div>
+                {(() => {
+                  const st = staffMembers.find(s => s.id === targetPermStaffId);
+                  const isAdminRole = st?.role === 'Admin';
+                  const winDays = normalizeCorrectionWindowDays(settings.entryCorrectionWindowDays);
+                  const effectiveMode = isAdminRole ? 'always' : tempEntryCorrectionMode;
+                  const options = [
+                    { id: 'always', label: 'Always', desc: 'No day limit (default for Managers)' },
+                    { id: 'window', label: `Within ${winDays}d window`, desc: winDays === 0 ? 'Window is currently 0 (Off)' : `Up to ${winDays} ${winDays === 1 ? 'day' : 'days'} after entry` },
+                    { id: 'off', label: 'Off', desc: 'Cannot correct entries' },
+                  ];
+                  return (
+                    <div
+                      data-testid="staff-entry-correction-perm"
+                      style={{
+                        marginBottom: '16px',
+                        padding: '12px 14px',
+                        border: '1px solid #fed7aa',
+                        borderRadius: '10px',
+                        background: '#fffbeb',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: '13px', color: '#92400e', marginBottom: '2px' }}>
+                        Correct Wrong Entries (Admission &amp; Renewal)
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#78350f', marginBottom: '10px' }}>
+                        Fix wrong duration, amount, or payment mode without losing the student&apos;s seat or creating a fake refund.
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        {options.map((opt) => {
+                          const active = effectiveMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={isAdminRole}
+                              data-testid={`staff-correction-mode-${opt.id}`}
+                              onClick={() => setTempEntryCorrectionMode(opt.id)}
+                              style={{
+                                flex: '1 1 130px',
+                                textAlign: 'left',
+                                padding: '8px 10px',
+                                borderRadius: '8px',
+                                cursor: isAdminRole ? 'not-allowed' : 'pointer',
+                                border: active ? '1.5px solid #d97706' : '1px solid #fcd34d',
+                                background: active ? '#fef3c7' : '#ffffff',
+                                color: '#0f172a',
+                                opacity: isAdminRole && !active ? 0.5 : 1,
+                              }}
+                            >
+                              <div style={{ fontSize: '12px', fontWeight: 700, color: active ? '#92400e' : '#334155' }}>
+                                {opt.label}
+                              </div>
+                              <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                                {opt.desc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
                 <table className="data-grid" style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead>
                     <tr style={{ background: '#f8fafc', position: 'sticky', top: 0, zIndex: 2 }}>
