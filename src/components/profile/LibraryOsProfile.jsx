@@ -7,6 +7,7 @@ import {
 import pkg from '../../../package.json';
 import { useAuth } from '../../auth/AuthContext';
 import { ChangePasswordModal } from '../../auth/ChangePasswordModal';
+import { MyProfileModal } from '../../auth/MyProfileModal';
 import { useLibrary } from '../../context/LibraryContext';
 import { SupportCenter } from '../SupportCenter';
 import { applyTheme, readTheme } from '../../utils/theme';
@@ -46,6 +47,7 @@ export function LibraryOsProfile({ screen = 'home', onScreenChange, onClose, onP
   const [dark, setDark] = useState(() => readTheme() === 'dark');
   const [langOpen, setLangOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [myProfileOpen, setMyProfileOpen] = useState(false);
   const canPay = user?.role === 'client_admin' || user?.role === 'superadmin';
   const librarianBlocked = currentStaff?.role === 'Librarian';
   const showWallet = !librarianBlocked && (canPay || hasPermission?.('wallet', 'view'));
@@ -75,14 +77,21 @@ export function LibraryOsProfile({ screen = 'home', onScreenChange, onClose, onP
       </div>
 
       <section className="os-card os-card-pad">
-        <div className="os-profile-hero">
+        <button
+          type="button"
+          id="os-profile-hero-btn"
+          className="os-profile-hero os-profile-hero-btn"
+          onClick={() => setMyProfileOpen(true)}
+          aria-label="Open My Profile"
+        >
           <div className="os-avatar" aria-hidden="true">{initial}</div>
-          <div style={{ minWidth: 0 }}>
+          <div className="os-profile-hero-text">
             <h3>{name}</h3>
             <p className="os-muted">{user?.email || user?.mobile || 'No email on file'}</p>
             <p className="os-muted">{libraryName}</p>
           </div>
-        </div>
+          <ChevronRight size={20} className="os-chevron" aria-hidden="true" />
+        </button>
         {lockedBranchId ? (
           <div className="os-branch">
             <Building2 size={16} color="var(--text-secondary)" />
@@ -205,6 +214,7 @@ export function LibraryOsProfile({ screen = 'home', onScreenChange, onClose, onP
         </div>
       )}
       {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} hasPassword={!(user?.authProviders?.length && !user.authProviders.includes('password'))} />}
+      {myProfileOpen && <MyProfileModal onClose={() => setMyProfileOpen(false)} />}
     </div>,
     document.body,
   );

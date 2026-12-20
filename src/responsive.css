@@ -38,12 +38,69 @@ img, svg, canvas, video { max-width: 100%; }
   .desktop-only { display: none !important; }
   button.mobile-only, .icon-btn.mobile-only { display: inline-flex !important; }
 
-  /* Header: brand row only; controls + full nav live in the collapsible drawer */
-  header.glass-panel { background: var(--bg-surface, #fff) !important; }
-  header.glass-panel > div:first-child { padding: 10px 12px !important; gap: 8px; flex-wrap: wrap !important; }
-  .header-brand { flex: 1 1 auto; }
-  .header-title { font-size: 16px !important; max-width: 60vw; }
+  /* Single-row white mobile top header (~56px); controls + full nav live in the collapsible drawer */
+  header.glass-panel {
+    background: #FFFFFF !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-bottom: 1px solid #E2E8F0 !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  }
+  html[data-theme="dark"] header.glass-panel {
+    background: var(--bg-surface) !important;
+    border-bottom-color: var(--border-light) !important;
+  }
+  header.glass-panel > div.header-top-row {
+    min-height: 56px;
+    padding: 8px 12px !important;
+    gap: 10px;
+    flex-wrap: wrap !important;
+    border-bottom: none !important;
+  }
+  .header-brand {
+    flex: 1 1 0%;
+    min-width: 0;
+    gap: 10px !important;
+  }
+  .header-brand-logo { display: none !important; }
+  .header-brand-text { flex: 1; min-width: 0; }
+  .header-title {
+    font-size: 16px !important;
+    font-weight: 700 !important;
+    color: #0F172A !important;
+    max-width: 100%;
+    line-height: 1.25;
+  }
+  html[data-theme="dark"] .header-title { color: var(--text-primary) !important; }
   .header-brand p { display: none; }
+  .mobile-header-actions {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .mobile-avatar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    min-height: 36px !important;
+    border-radius: 50%;
+    border: none;
+    background: #0F172A;
+    color: #FFFFFF;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    padding: 0;
+    line-height: 1;
+  }
+  html[data-theme="dark"] .mobile-avatar-btn {
+    background: #FAFAF9;
+    color: #1C1917;
+  }
   .header-controls, .header-nav { display: none !important; }
   .header-controls.drawer-open {
     display: flex !important; flex-direction: column; align-items: stretch !important;
@@ -92,7 +149,8 @@ img, svg, canvas, video { max-width: 100%; }
   /* Issue #21: pad the element that actually scrolls, so the last item clears the bottom bar. */
   .page-scroller { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 
-  /* Session bar: compact */
+  /* Session bar: hidden on mobile for standard signed-in sessions (consolidated into single-row white header + My Library OS Profile); kept only for read-only/super-admin/offline banners */
+  #session-bar.session-bar-standard { display: none !important; }
   #session-bar { padding: 4px 8px !important; flex-wrap: wrap; }
   #session-bar .session-email { display: none; }
   #session-bar .btn span { display: none; }
