@@ -18,6 +18,8 @@ import { ShiftManagerModal } from './Modals/ShiftManagerModal';
 import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { BulkStudentModal } from './Modals/BulkStudentModal';
 import { EditStudentModal } from './Modals/EditStudentModal';
+import CorrectEntryModal from './Modals/CorrectEntryModal';
+import { canCorrectEntry, isLatestActiveRenewal, formatPreSubmitSummary } from '../utils/entryCorrection';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
@@ -240,7 +242,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const { 
     settings, students, branches, sections, activeBranchId, setActiveBranchId, plans, shifts, seatTypes, 
     renewSubscription, changeSeat, extendStudentDueDate, archiveStudent,
-    cancelAdmission, cancelRenewalTransaction, getValidDesksList, getAvailableEligibleSeats, 
+    cancelAdmission, cancelRenewalTransaction, correctAdmissionOrRenewalEntry, getValidDesksList, getAvailableEligibleSeats, 
     currentStaff, waitingList, removeFromWaitingList, updateWaitingListStatus, hasPermission, updateStudentDetails,
     lockedStaffId, lockedBranchId, lockedBranchIds, getMatchingPlans, todayStr, readOnly: isReadOnly, updatePaymentProofs, canManagePaymentProofs, syncNow
   } = useLibrary();
@@ -276,6 +278,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const [bulkRenewTarget, setBulkRenewTarget] = useState([]);
 
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
+  const [correctTarget, setCorrectTarget] = useState(null);
   const [isSeatModalOpen, setIsSeatModalOpen] = useState(false);
 
 
@@ -1589,49 +1592,162 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       if (selectedStudent.cancellationHistory) {
                         selectedStudent.cancellationHistory.forEach(r => h.push({...r, _type: 'Cancellation', _date: r.date}));
                       }
-                      h.sort((a, b) => new Date(b._date || 0) - new Date(a._date || 0));
+                      if (selectedStudent.correctionHistory) {
+                        selectedStudent.correctionHistory.forEach(r => h.push({...r, _type: 'Correction', _date: r.correctedAt}));
+                      }
+                      h.sort((a, b) => {
+                        const diff = new Date(b._date || 0) - new Date(a._date || 0);
+                        if (diff !== 0) return diff;
+                        // Keep active replacement above Correction audit above voided entry on same date
+                        const rank = (x) => (x._type === 'Renewal' && !x.voided ? 0 : x._type === 'Correction' ? 1 : 2);
+                        return rank(a) - rank(b);
+                      });
 
                       if (h.length === 0) return <div style={{ padding: '32px', textAlign: 'center', color: 'var(--text-tertiary)', fontSize: '13px' }}>No history records found.</div>;
 
                       return h.map((record, idx) => {
                         if (record._type === 'Renewal') {
+                          const isLatestActive = !record.voided && isLatestActiveRenewal(selectedStudent, record.renewalId);
+                          const isVoidedCorrected = Boolean(record.voided && (record.voidedReason === 'Corrected' || record.status === 'Voided (Corrected)'));
+                          const corrPerm = isLatestActive
+                            ? canCorrectEntry({
+                                staff: currentStaff,
+                                isOwner: !lockedStaffId,
+                                entryDate: record.paidOn || record.date || record.startDate,
+                                today: todayStr,
+                                windowDays: settings.entryCorrectionWindowDays,
+                              })
+                            : null;
                           return (
-                            <div key={idx} style={{ padding: '16px', border: '1px solid var(--border-light)', borderRadius: '8px' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                <strong style={{ fontSize: '14px', textDecoration: record.voided ? 'line-through' : 'none' }}>{record.planName} (Renewal)</strong>
-                                <span style={{ fontWeight: 600, color: '#10b981' }}>₹{record.amountPaid?.toLocaleString()}</span>
-                              </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                                  Valid: {record.startDate} to {record.endDate} • Staff: {record.staffName}
+                            <div
+                              key={idx}
+                              style={{
+                                padding: '14px 16px',
+                                border: isVoidedCorrected ? '1px dashed #fca5a5' : '1px solid var(--border-light)',
+                                borderRadius: '10px',
+                                background: record.voided ? '#fef2f2' : '#ffffff',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <strong style={{ fontSize: '14px', textDecoration: record.voided ? 'line-through' : 'none', color: record.voided ? '#64748b' : '#0f172a' }}>
+                                    {record.planName} {record.durationMonths ? `(${record.durationMonths}m)` : ''}
+                                  </strong>
+                                  {!record.voided && record.correctedFromReceiptNo && (
+                                    <span
+                                      data-testid="corrected-replacement-badge"
+                                      style={{ fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: '#e0e7ff', color: '#3730a3' }}
+                                    >
+                                      Corrected · replaces {record.correctedFromReceiptNo}
+                                    </span>
+                                  )}
                                 </div>
-                                {record.voided && (
-                                  <span data-testid="voided-badge" style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', color: '#b91c1c' }}>Voided</span>
-                                )}
-                                {!record.voided && currentStaff?.permissions?.canCancelAdmission && (
-                                  <button
-                                    className="btn btn-secondary"
-                                    style={{ padding: '4px 8px', fontSize: '12px', color: '#ef4444', borderColor: '#fee2e2', background: '#fef2f2' }}
-                                    onClick={() => {
-                                      const isAdm = isAdmissionVoid(selectedStudent, record.renewalId);
-                                      const msg = isAdm
-                                        ? `Void this admission (${record.planName})? The plan ends and seat ${selectedStudent.seatNo || ''} is freed. The record is kept as voided. Record any refund separately.`
-                                        : `Are you sure you want to void this renewal (${record.planName})?`;
-                                      if (window.confirm(msg)) {
-                                        const res = cancelRenewalTransaction(selectedStudent.id, record.renewalId);
-                                        if (res) {
-                                          toast.success(res === 'admission' ? "Admission voided. Seat freed." : "Renewal voided successfully.");
-                                          setSelectedStudent(null);
-                                        } else {
-                                          toast.error("Failed to void renewal.");
+                                <span style={{ fontWeight: 700, color: record.voided ? '#94a3b8' : '#10b981', textDecoration: record.voided ? 'line-through' : 'none' }}>
+                                  ₹{record.amountPaid?.toLocaleString()}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px', lineHeight: 1.45 }}>
+                                Valid: {record.startDate} to {record.endDate}
+                                {record.receiptNo ? ` • Receipt: ${record.receiptNo}` : ''}
+                                {record.method ? ` • ${record.method}` : ''}
+                                {record.staffName ? ` • Staff: ${record.staffName}` : ''}
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  {record.voided && (
+                                    <span data-testid="voided-badge" style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', color: '#b91c1c' }}>
+                                      {isVoidedCorrected ? 'Voided (Corrected)' : 'Voided'}
+                                    </span>
+                                  )}
+                                  {isVoidedCorrected && record.replacedByReceiptNo && (
+                                    <span style={{ fontSize: '11px', color: '#64748b' }}>
+                                      Replaced by <strong>{record.replacedByReceiptNo}</strong>
+                                    </span>
+                                  )}
+                                  {isLatestActive && corrPerm && !corrPerm.allowed && (
+                                    <span
+                                      data-testid="correct-entry-hint"
+                                      style={{ fontSize: '11px', color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', padding: '3px 8px', borderRadius: '6px' }}
+                                    >
+                                      {corrPerm.reason}
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  {isLatestActive && corrPerm?.allowed && !isReadOnly && (
+                                    <button
+                                      type="button"
+                                      data-testid="correct-entry-btn"
+                                      className="btn btn-secondary"
+                                      style={{ padding: '4px 10px', fontSize: '12px', color: '#1d4ed8', borderColor: '#bfdbfe', background: '#eff6ff', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                      onClick={() => setCorrectTarget(record)}
+                                    >
+                                      <Edit size={12} /> Correct Entry
+                                    </button>
+                                  )}
+                                  {!record.voided && currentStaff?.permissions?.canCancelAdmission && (
+                                    <button
+                                      className="btn btn-secondary"
+                                      style={{ padding: '4px 8px', fontSize: '12px', color: '#ef4444', borderColor: '#fee2e2', background: '#fef2f2' }}
+                                      onClick={() => {
+                                        const isAdm = isAdmissionVoid(selectedStudent, record.renewalId);
+                                        const msg = isAdm
+                                          ? `Void this admission (${record.planName})? The plan ends and seat ${selectedStudent.seatNo || ''} is freed. The record is kept as voided. Record any refund separately.`
+                                          : `Are you sure you want to void this renewal (${record.planName})?`;
+                                        if (window.confirm(msg)) {
+                                          const res = cancelRenewalTransaction(selectedStudent.id, record.renewalId);
+                                          if (res) {
+                                            toast.success(res === 'admission' ? "Admission voided. Seat freed." : "Renewal voided successfully.");
+                                            setSelectedStudent(null);
+                                          } else {
+                                            toast.error("Failed to void renewal.");
+                                          }
                                         }
-                                      }
-                                    }}
-                                  >
-                                    Void
-                                  </button>
+                                      }}
+                                    >
+                                      Void
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        } else if (record._type === 'Correction') {
+                          return (
+                            <div
+                              key={idx}
+                              data-testid="correction-audit-card"
+                              style={{
+                                padding: '12px 14px',
+                                border: '1px solid #fde68a',
+                                borderRadius: '10px',
+                                background: '#fffbeb',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: '13px', color: '#92400e' }}>Entry Corrected</strong>
+                                <span style={{ fontSize: '11px', color: '#78350f', fontWeight: 600 }}>{record.correctedAt}</span>
+                              </div>
+                              <div style={{ fontSize: '12px', color: '#78350f', marginBottom: '6px', lineHeight: 1.4 }}>
+                                By <strong>{record.correctedBy}</strong> · Reason: <strong>{record.reason}</strong>
+                                {record.oldReceiptNo && record.newReceiptNo && (
+                                  <span> · {record.oldReceiptNo} → {record.newReceiptNo}</span>
                                 )}
                               </div>
+                              {Array.isArray(record.changes) && record.changes.length > 0 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', paddingTop: '6px', borderTop: '1px dashed #fcd34d' }}>
+                                  {record.changes.map((ch, cIdx) => (
+                                    <div key={cIdx} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontSize: '12px', flexWrap: 'wrap' }}>
+                                      <span style={{ color: '#92400e', fontWeight: 600 }}>{ch.field}</span>
+                                      <span style={{ color: '#0f172a' }}>
+                                        <span style={{ color: '#64748b', textDecoration: 'line-through' }}>{ch.from}</span>
+                                        {' → '}
+                                        <strong>{ch.to}</strong>
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           );
                         } else if (record._type === 'Relocation') {
@@ -2426,6 +2542,32 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                     <span style={{ fontSize: '20px', fontWeight: 800, color: '#10b981' }}>₹{(renewAmount - renewDiscount + renewFine).toLocaleString()}</span>
                   </div>
                 </div>
+                {(() => {
+                  const previewPlan = validRenewalPlans.find(p => p.id === renewPlanId) || plans.find(p => p.id === renewPlanId);
+                  const previewPeriod = previewPlan ? renewalPeriodForStudent(selectedStudent, renewPeriodOptions(previewPlan)) : null;
+                  const summaryText = formatPreSubmitSummary({
+                    durationMonths: renewDurationMode === 'plan' ? renewDuration : 0,
+                    expiryDate: previewPeriod?.end,
+                    netTotal: renewAmount - renewDiscount + renewFine,
+                    paymentMethod: renewPaymentMethod,
+                  });
+                  return (
+                    <div
+                      data-testid="renew-pre-submit-summary"
+                      style={{
+                        padding: '8px 16px',
+                        background: '#eff6ff',
+                        borderTop: '1px solid #bfdbfe',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        color: '#1e3a8a',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {summaryText}
+                    </div>
+                  );
+                })()}
                 <div className="modal-footer">
                   <button type="button" className="btn btn-secondary" onClick={() => setIsRenewModalOpen(false)}>Cancel</button>
                   <button type="submit" className="btn btn-primary" disabled={validRenewalPlans.length === 0}>Process Renewal</button>
@@ -2438,6 +2580,30 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
           </motion.div>
         )}
       </AnimatePresence>
+
+      <CorrectEntryModal
+        isOpen={Boolean(correctTarget && selectedStudent)}
+        onClose={() => setCorrectTarget(null)}
+        student={selectedStudent}
+        record={correctTarget}
+        existingPayment={
+          correctTarget && selectedStudent
+            ? (selectedStudent.paymentHistory || []).find((p) => p && correctTarget.receiptNo && p.receiptNo === correctTarget.receiptNo) || null
+            : null
+        }
+        plans={plans}
+        settings={settings}
+        onSave={async (corrections) => {
+          const res = await correctAdmissionOrRenewalEntry(selectedStudent.id, correctTarget.renewalId, corrections);
+          if (res?.success) {
+            toast.success(`Entry corrected! Replacement receipt ${res.newReceiptNo} saved.`);
+            setSelectedStudent((prev) =>
+              prev && prev.id === selectedStudent.id ? { ...prev, ...res.studentUpdates } : prev
+            );
+          }
+          return res;
+        }}
+      />
 
       {/* Seat Modal */}
       <AnimatePresence>
