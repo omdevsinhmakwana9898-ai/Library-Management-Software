@@ -48,6 +48,8 @@ import { useWaitingEnquiryCount } from './enquiry/useWaitingEnquiryCount';
 import { badgeCount } from '../utils/enquiry';
 import { useAuth } from '../auth/AuthContext';
 import { isLibraryLocked } from '../utils/subscriptionLock';
+import { ReasonChips } from './ReasonChips';
+import { RELOCATE_REASON_CHIPS, EXTEND_REASON_CHIPS } from '../utils/reasonChips';
 
 /**
  * Accessible kebab/context menu. Rendered in a portal with fixed positioning so
@@ -394,6 +396,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const [newSeatNo, setNewSeatNo] = useState('');
   const [newShiftId, setNewShiftId] = useState('');
   const [seatChangeReason, setSeatChangeReason] = useState('');
+  const seatChangeReasonRef = useRef(null);
+  const [seatReasonOther, setSeatReasonOther] = useState(false);
 
   // Document preview & extension state
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -401,6 +405,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const [isExtendModalOpen, setIsExtendModalOpen] = useState(false);
   const [extendDate, setExtendDate] = useState('');
   const [extendReason, setExtendReason] = useState('Payment extension granted');
+  const extendReasonRef = useRef(null);
+  const [extendReasonOther, setExtendReasonOther] = useState(false);
   const [isEditStudentModalOpen, setIsEditStudentModalOpen] = useState(false);
   // Issue #1: Back closes the top modal first.
   useEffect(() => { if (isRenewModalOpen || isBulkRenewModalOpen) syncNow?.(); }, [isRenewModalOpen, isBulkRenewModalOpen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1526,12 +1532,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
 
               <div style={{ padding: '16px 24px', display: 'flex', gap: '12px', borderTop: '1px solid var(--border-light)', borderBottom: '1px solid var(--border-light)', flexWrap: 'wrap' }}>
                 <button className="btn btn-primary" onClick={handleOpenRenewModal}><RefreshCw size={14} /> Renew Subscription</button>
-                <button className="btn btn-secondary" onClick={() => { setRelocProofs([]); setIsSeatModalOpen(true); }}>
+                <button className="btn btn-secondary" onClick={() => { setRelocProofs([]); setSeatChangeReason(''); setSeatReasonOther(false); setIsSeatModalOpen(true); }}>
                   <ArrowRightLeft size={14} /> Relocate Desk
                 </button>
                 <button className="btn btn-secondary" onClick={() => {
                   setExtendDate(selectedStudent.extendedDueDate || selectedStudent.expiryDate);
                   setExtendReason(selectedStudent.extensionReason || 'Payment extension granted');
+                  setExtendReasonOther(false);
                   setIsExtendModalOpen(true);
                 }}><Clock size={14} /> Extend Due Date</button>
                 <button className="btn btn-secondary" onClick={() => setIsEditStudentModalOpen(true)}><Edit size={14} /> Edit Student Details</button>
@@ -2561,7 +2568,16 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                 )}
                   <div className="form-group">
                     <label className="form-label">Reason</label>
-                    <input type="text" className="form-input" value={seatChangeReason} onChange={(e) => setSeatChangeReason(e.target.value)} required />
+                    <ReasonChips
+                      chips={RELOCATE_REASON_CHIPS}
+                      value={seatChangeReason}
+                      onChange={setSeatChangeReason}
+                      otherChosen={seatReasonOther}
+                      onOtherChosen={setSeatReasonOther}
+                      inputRef={seatChangeReasonRef}
+                      testIdPrefix="relocate-reason"
+                    />
+                    <input ref={seatChangeReasonRef} type="text" className="form-input" value={seatChangeReason} onChange={(e) => setSeatChangeReason(e.target.value)} placeholder="Tap a reason above or type your own" required />
                   </div>
                 </div>
                 <div className="modal-footer">
@@ -2644,7 +2660,16 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                   </div>
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">Reason for Extension</label>
-                    <input type="text" className="form-input" value={extendReason} onChange={e => setExtendReason(e.target.value)} required />
+                    <ReasonChips
+                      chips={EXTEND_REASON_CHIPS}
+                      value={extendReason}
+                      onChange={setExtendReason}
+                      otherChosen={extendReasonOther}
+                      onOtherChosen={setExtendReasonOther}
+                      inputRef={extendReasonRef}
+                      testIdPrefix="extend-reason"
+                    />
+                    <input ref={extendReasonRef} type="text" className="form-input" value={extendReason} onChange={e => setExtendReason(e.target.value)} placeholder="Tap a reason above or type your own" required />
                   </div>
                 </div>
                 <div className="modal-footer" style={{ marginTop: '20px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
