@@ -3,6 +3,23 @@ import { API_BASE } from '../../utils/api';
 import { indianMobileError } from '../../utils/enquiry';
 import { branchSectionState, genderError } from '../../utils/enquiryForm';
 import { normalizeEnquiryForm, planChoiceOptions } from '../../utils/enquiryFormConfig';
+import { SEAT_COLORS } from '../../utils/seatMapViews';
+
+// Same colour classes as the main Seat Map occupancy view.
+const ENQUIRY_SEAT_TONE_CLASS = {
+  vacant: 'seat-available',
+  male: 'seat-occupied-male',
+  female: 'seat-occupied-female',
+  maintenance: 'seat-maintenance',
+  blocked: 'seat-disabled',
+};
+function seatTone(seat) {
+  if (seat && seat.tone && ENQUIRY_SEAT_TONE_CLASS[seat.tone]) return seat.tone;
+  return seat && seat.status === 'vacant' ? 'vacant' : 'male';
+}
+function enquirySeatToneClass(tone) {
+  return ENQUIRY_SEAT_TONE_CLASS[tone] || 'seat-available';
+}
 import { compressEnquiryImage } from '../../utils/compressEnquiryImage';
 
 async function publicEnquiry(path, { method = 'GET', body } = {}) {
@@ -367,20 +384,27 @@ export function PublicEnquiryForm({ token }) {
 
                   {selectedSeatSection && (
                     <div data-testid="enquiry-section-seat-map" style={{ paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 10, fontSize: 11, color: '#475569' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ width: 12, height: 12, borderRadius: 4, background: '#ecfdf5', border: '1.5px solid #10b981', display: 'inline-block' }} /> Vacant
-                        </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ width: 12, height: 12, borderRadius: 4, background: '#f1f5f9', border: '1px solid #cbd5e1', display: 'inline-block' }} /> Occupied
-                        </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ width: 12, height: 12, borderRadius: 4, background: '#2563eb', border: '1.5px solid #1d4ed8', display: 'inline-block' }} /> Selected
-                        </span>
+                      <div className="seat-legend enquiry-seat-legend" data-testid="enquiry-seat-legend" aria-label="Seat legend" style={{ marginTop: 0, marginBottom: 10, gap: 12 }}>
+                        {[
+                          { tone: 'vacant', label: 'Vacant', color: SEAT_COLORS.occupancy.vacant, border: '1px solid #cbd5e1' },
+                          { tone: 'male', label: 'Occupied (Male)', color: SEAT_COLORS.occupancy.male },
+                          { tone: 'female', label: 'Occupied (Female)', color: SEAT_COLORS.occupancy.female },
+                          { tone: 'maintenance', label: 'Maintenance', color: SEAT_COLORS.occupancy.maintenance },
+                        ].filter(item => item.tone === 'vacant' || selectedSeatSection.seats.some(seat => seatTone(seat) === item.tone)).map(item => (
+                          <div key={item.tone} className="seat-legend-item">
+                            <div style={{ width: 12, height: 12, borderRadius: 3, background: item.color, border: item.border || '1px solid transparent' }} />
+                            <span>{item.label}</span>
+                          </div>
+                        ))}
+                        <div className="seat-legend-item">
+                          <div style={{ width: 12, height: 12, borderRadius: 3, background: SEAT_COLORS.occupancy.vacant, border: '1px solid #cbd5e1', outline: '2px solid #16a34a', outlineOffset: 1 }} />
+                          <span>Selected</span>
+                        </div>
                       </div>
 
                       <div className="enquiry-seat-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(58px, 1fr))', gap: 8 }}>
                         {selectedSeatSection.seats.map((seat) => {
+                          const tone = seatTone(seat);
                           const isVacant = seat.status === 'vacant';
                           const isSelected = isVacant && preferredSeatId === seat.id;
                           return (
@@ -388,38 +412,16 @@ export function PublicEnquiryForm({ token }) {
                               key={seat.id}
                               type="button"
                               data-testid={`enquiry-seat-tile-${seat.name}`}
+                              data-tone={tone}
                               disabled={!isVacant}
                               aria-disabled={!isVacant}
                               aria-pressed={isSelected}
                               onClick={() => onToggleSeat(seat)}
-                              style={{
-                                minHeight: 42,
-                                padding: '6px 4px',
-                                borderRadius: 10,
-                                border: isSelected
-                                  ? '2px solid #1d4ed8'
-                                  : isVacant
-                                    ? '1.5px solid #10b981'
-                                    : '1px solid #e2e8f0',
-                                background: isSelected
-                                  ? '#2563eb'
-                                  : isVacant
-                                    ? '#ecfdf5'
-                                    : '#f1f5f9',
-                                color: isSelected
-                                  ? '#ffffff'
-                                  : isVacant
-                                    ? '#065f46'
-                                    : '#94a3b8',
-                                fontSize: 13,
-                                fontWeight: 700,
-                                cursor: isVacant ? 'pointer' : 'not-allowed',
-                                textAlign: 'center',
-                                lineHeight: 1.1,
-                                wordBreak: 'break-word',
-                              }}
+                              className={`seat-3d enquiry-seat-tile ${enquirySeatToneClass(tone)}` + `${isSelected ? ' seat-selected-outline' : ''}`}
                             >
-                              {seat.name}
+                              <div className="seat-surface">
+                                <span className="seat-number">{seat.name}</span>
+                              </div>
                             </button>
                           );
                         })}

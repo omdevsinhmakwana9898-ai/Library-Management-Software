@@ -305,9 +305,9 @@ test('buildPublicSeatSections returns anonymized vacant/occupied seats with zero
   assert.equal(sections[0].id, 'sec-a');
   assert.equal(sections[0].branchName, 'Main Branch');
   assert.deepEqual(sections[0].seats, [
-    { id: 'seat-1', name: 'A1', seatTypeId: 'st1', status: 'occupied' },
-    { id: 'seat-2', name: 'A2', seatTypeId: 'st1', status: 'vacant' },
-    { id: 'seat-10', name: 'A10', seatTypeId: 'st1', status: 'occupied' },
+    { id: 'seat-1', name: 'A1', seatTypeId: 'st1', status: 'occupied', tone: 'male' },
+    { id: 'seat-2', name: 'A2', seatTypeId: 'st1', status: 'vacant', tone: 'vacant' },
+    { id: 'seat-10', name: 'A10', seatTypeId: 'st1', status: 'occupied', tone: 'maintenance' },
   ]);
   const serialized = JSON.stringify(sections);
   assert.equal(serialized.includes('Secret Student'), false);
@@ -345,8 +345,8 @@ test('public enquiry hides seats when toggle is off and saves preferred vacant s
   assert.equal(pubOn.body.seatSections.length, 1);
   assert.equal(pubOn.body.seatSections[0].name, 'Quiet Hall');
   assert.deepEqual(pubOn.body.seatSections[0].seats, [
-    { id: 'st-1', name: '1', seatTypeId: 'fixed', status: 'occupied' },
-    { id: 'st-2', name: '2', seatTypeId: 'fixed', status: 'vacant' },
+    { id: 'st-1', name: '1', seatTypeId: 'fixed', status: 'occupied', tone: 'male' },
+    { id: 'st-2', name: '2', seatTypeId: 'fixed', status: 'vacant', tone: 'vacant' },
   ]);
   assert.equal(JSON.stringify(pubOn.body).includes('Private Occupant'), false);
   assert.equal(JSON.stringify(pubOn.body).includes('9111122222'), false);

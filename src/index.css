@@ -452,6 +452,12 @@ body {
 .seat-unassigned { background: #9ca3af; border-color: #6b7280; color: #ffffff; }
 .seat-selected { box-shadow: 0 0 0 3px var(--brand-primary); transform: scale(1.05); z-index: 20; border-color: var(--brand-primary); }
 .seat-selected-outline { outline: 3px solid #16a34a !important; outline-offset: 2px !important; transform: scale(1.04); z-index: 20; }
+/* Public enquiry seat picker: reuse Seat Map tile classes (.seat-3d + status classes). */
+.enquiry-seat-grid .enquiry-seat-tile { width: 100%; min-width: 0; padding: 0; font: inherit; }
+.enquiry-seat-grid .enquiry-seat-tile:disabled { cursor: not-allowed; }
+.enquiry-seat-grid .enquiry-seat-tile:disabled:hover { transform: none; box-shadow: none; }
+.enquiry-seat-grid .enquiry-seat-tile.seat-selected-outline:hover { transform: scale(1.04); }
+.enquiry-seat-legend { font-size: 12px; }
 
 .seat-view-switcher { display: flex; gap: 4px; background: #fff; padding: 4px; border-radius: 8px; border: 1px solid var(--border-light); }
 .seat-view-switcher button[aria-pressed="true"] { background: var(--brand-primary); color: #fff; }
@@ -1043,6 +1049,10 @@ body {
     display: grid !important;
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     gap: 8px !important;
+  }
+  .enquiry-seat-grid .enquiry-seat-tile {
+    min-width: 0;
+    min-height: 52px;
   }
   .compact-grid {
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)) !important;

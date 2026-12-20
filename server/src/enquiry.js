@@ -169,11 +169,11 @@ export function buildPublicSeatSections({ branches = [], sections = [], seats = 
   const activeHolders = (students || []).filter(
     (st) => st && isRealSeatNo(st.seatNo) && holdsDesk(st, settings, today)
   );
-  const isSeatOccupied = (seat, seatName, secId, branchId) => {
-    if (seat.isMaintenance || seat.isDisabled || seat.status === 'maintenance' || seat.status === 'unavailable') {
-      return true;
-    }
-    return activeHolders.some((st) => {
+  // Mirrors SeatMap occupancyStatusClass: maintenance -> maintenance, occupied -> male/female colour,
+  // otherwise vacant (an unavailable desk is shown as vacant). Only a colour tone is exposed, never student data.
+  const seatTone = (seat, seatName, secId, branchId) => {
+    if (seat.isMaintenance || seat.status === 'maintenance') return 'maintenance';
+    const holder = activeHolders.find((st) => {
       if (String(st.seatNo).trim() !== seatName) return false;
       const stBranch = String(st.branchId || '').trim();
       const stSec = String(st.sectionId || '').trim();
@@ -181,6 +181,9 @@ export function buildPublicSeatSections({ branches = [], sections = [], seats = 
       if (secId && stSec && stSec !== secId) return false;
       return true;
     });
+    if (holder) return holder.gender === 'Female' ? 'female' : 'male';
+    if (seat.isDisabled || seat.status === 'unavailable') return 'blocked';
+    return 'vacant';
   };
 
   const out = [];
@@ -192,11 +195,13 @@ export function buildPublicSeatSections({ branches = [], sections = [], seats = 
       .filter((seat) => seat && String(seat.sectionId || '') === secId && isRealSeatNo(seat.name || seat.seatNumber))
       .map((seat) => {
         const seatName = String(seat.name || seat.seatNumber).trim();
+        const tone = seatTone(seat, seatName, secId, branchId);
         return {
           id: String(seat.id || seat._key || `${secId}-${seatName}`),
           name: seatName,
           seatTypeId: String(seat.seatTypeId || ''),
-          status: isSeatOccupied(seat, seatName, secId, branchId) ? 'occupied' : 'vacant',
+          status: tone === 'vacant' ? 'vacant' : 'occupied',
+          tone,
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
@@ -218,7 +223,7 @@ async function loadPublicSeatSections(tenantId, cat, form) {
   if (!form.showVacantSeats) return [];
   const [seats, students] = await Promise.all([
     models.seats.find({ tenantId }).select('id _key name seatNumber branchId sectionId seatTypeId isMaintenance isDisabled status').lean(),
-    models.students.find({ tenantId }).select('seatNo branchId sectionId status expiryDate joiningDate graceDaysSnapshot expiredPeriodDaysSnapshot customGraceDays').lean(),
+    models.students.find({ tenantId }).select('seatNo gender branchId sectionId status expiryDate joiningDate graceDaysSnapshot expiredPeriodDaysSnapshot customGraceDays').lean(),
   ]);
   const sectionPool = form.sections && form.sections.length > 0 ? form.sections : cat.sections;
   return buildPublicSeatSections({
