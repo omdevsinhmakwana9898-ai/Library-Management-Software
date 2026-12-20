@@ -111,7 +111,7 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
   return (
     <header className="glass-panel" style={{ position: 'sticky', top: 0, zIndex: 100 }}>
       {/* Top Bar: Brand, Branch & Staff Switcher */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.875rem 1.5rem', borderBottom: '1px solid var(--border-color)' }}>
+      <div className="header-top-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.875rem 1.5rem', borderBottom: '1px solid var(--border-color)' }}>
         
         {/* Brand */}
         <div className="header-brand" style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
@@ -128,19 +128,30 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
             <img
               src={libraryLogoUrl(settings.logo)}
               alt=""
+              className="header-brand-logo"
               style={{ height: 36, width: 36, objectFit: 'contain', borderRadius: 8, flexShrink: 0 }}
             />
           ) : (
-            <div style={{ fontSize: '28px', lineHeight: 1 }}>{settings.logo || DEFAULT_LIBRARY_LOGO}</div>
+            <div className="header-brand-logo" style={{ fontSize: '28px', lineHeight: 1 }}>{settings.logo || DEFAULT_LIBRARY_LOGO}</div>
           )}
-          <div style={{ minWidth: 0 }}>
+          <div className="header-brand-text" style={{ minWidth: 0 }}>
             <h1 className="header-title" style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{libraryName}</h1>
             <p style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>My Library OS</p>
           </div>
         </div>
 
-        <div className="mobile-only" style={{ marginLeft: 'auto' }}>
+        <div className="mobile-only mobile-header-actions">
           <NotificationBell onOpen={() => { setDrawerOpen(false); setActiveTab('notifications'); }} />
+          <button
+            type="button"
+            id="mobile-profile-avatar"
+            className="mobile-avatar-btn"
+            onClick={openProfile}
+            aria-label="Open My Library OS Profile"
+            title={ownerName}
+          >
+            {ownerInitial}
+          </button>
         </div>
 
         {/* Right Controls: Branch Switcher, Staff Switcher, New Student CTA */}
@@ -209,7 +220,7 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
             </button>
           )}
 
-          <NotificationBell onOpen={() => setActiveTab('notifications')} />
+          <div className="desktop-only"><NotificationBell onOpen={() => setActiveTab('notifications')} /></div>
 
           {/* Global Refresh Button (data-only refresh, no page reload) */}
           <button
@@ -242,6 +253,7 @@ export const Header = ({ activeTab, setActiveTab, onOpenNewStudent }) => {
             >
               <RefreshCw size={15} color="#ffffff" />
             </motion.div>
+            <span className="mobile-only" style={{ marginLeft: 8, fontSize: 13, fontWeight: 600 }}>Refresh Data</span>
           </button>
         </div>
       </div>

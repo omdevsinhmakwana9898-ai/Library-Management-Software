@@ -474,7 +474,7 @@ const SessionBar = ({ libraryName, readOnly, onBack, isOffline = false, onSwitch
   }, [user, isOffline, onBack]);
   return (
     <>
-    <div id="session-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 16px', fontSize: 12, background: readOnly ? '#fef3c7' : isOffline ? '#1e293b' : '#111827', color: readOnly ? '#92400e' : '#e5e7eb' }}>
+    <div id="session-bar" className={readOnly || onBack || isOffline ? 'session-bar-special' : 'session-bar-standard'} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 16px', fontSize: 12, background: readOnly ? '#fef3c7' : isOffline ? '#1e293b' : '#111827', color: readOnly ? '#92400e' : '#e5e7eb' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         {onBack && <button className="btn btn-ghost btn-sm" onClick={onBack} style={{ color: 'inherit' }}><ArrowLeft size={14} /> <span>All libraries</span></button>}
         <span style={{ fontWeight: 600 }}>{libraryName || 'Library'}</span>
