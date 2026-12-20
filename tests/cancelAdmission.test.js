@@ -8,6 +8,10 @@ import {
   validateCancelAdmissionForm,
   buildCancelRefundPayment,
   normalizeRefundMethod,
+  studentPaymentSummary,
+  combinePaymentSummaries,
+  displayPaymentMode,
+  studentTotalPaid,
 } from '../src/utils/cancelAdmission.js';
 import { getDefaultPermissionsForRole, createEmptyPermissions } from '../src/utils/staffPermissions.js';
 import { paymentKind } from '../src/utils/reportBuilder.js';
@@ -112,7 +116,7 @@ test('refund payment records the chosen mode and stays a Refund in reports', () 
   assert.equal(buildCancelRefundPayment({ id: 'S1' }, 10).method, 'Cash');
 });
 
-import { studentTotalPaid, formatRupees } from '../src/utils/cancelAdmission.js';
+import { formatRupees } from '../src/utils/cancelAdmission.js';
 
 test('studentTotalPaid sums non-voided positive payments and ignores voided/refund rows', () => {
   const student = {
@@ -151,9 +155,13 @@ test('modal shows paid badge and refund-out-of-paid line with exceed warning', (
   assert.match(m, /cancel-refund-of-paid/);
   assert.match(m, /out of <strong/);
   assert.match(m, /cancel-refund-exceeds/);
-  assert.match(m, /Exceeds \{formatRupees\(paid\)\} paid/);
+  assert.match(m, /Warning: Refund amount/);
+  assert.match(m, /exceeds \{formatRupees\(paid\)\} paid/);
+  assert.match(m, /paidModeLabel = ''/);
+  assert.match(m, /paidWithMode/);
   assert.match(sm, /paidTotal=\{/);
-  assert.match(sm, /studentTotalPaid\(st, payments\)/);
+  assert.match(sm, /studentPaymentSummary\(st, payments\)/);
+  assert.match(sm, /paidModeLabel=\{/);
 });
 
 test('owner / super admin session keeps cancel + refund even when currentStaff is a restricted staff member', () => {
@@ -169,4 +177,73 @@ test('owner / super admin session keeps cancel + refund even when currentStaff i
   granted.payments.approve = true;
   assert.equal(canCancelAdmissionFor({ ...restricted, permissions: granted }, 'stf-2'), true);
   assert.equal(canProcessRefundFor({ ...restricted, permissions: granted }, 'stf-2'), true);
+});
+
+
+test('payment summary: single mode shows just the mode name', () => {
+  const st = { id: 'S1', paymentHistory: [{ receiptNo: 'R1', netTotal: 1800, method: 'UPI' }] };
+  const s = studentPaymentSummary(st, []);
+  assert.equal(s.total, 1800);
+  assert.equal(s.modeLabel, 'UPI');
+  assert.deepEqual(s.byMode, [{ mode: 'UPI', amount: 1800 }]);
+  // Ledger rows for the same receipt are de-duplicated.
+  const s2 = studentPaymentSummary(st, [{ receiptNo: 'R1', studentId: 'S1', netTotal: 1800, method: 'UPI' }, { receiptNo: 'R2', studentId: 'S1', netTotal: 500, method: 'UPI / QR Code' }]);
+  assert.equal(s2.total, 2300);
+  assert.equal(s2.modeLabel, 'UPI');
+});
+
+test('payment summary: multiple modes show per-mode amounts', () => {
+  const st = { id: 'S1', paymentHistory: [{ receiptNo: 'R1', netTotal: 1000, method: 'Cash' }] };
+  const s = studentPaymentSummary(st, [{ receiptNo: 'R2', studentId: 'S1', netTotal: 800, method: 'UPI' }]);
+  assert.equal(s.total, 1800);
+  assert.equal(s.modeLabel, 'Cash ₹1,000 + UPI ₹800');
+});
+
+test('payment summary: split payment breakdown is expanded', () => {
+  const st = { id: 'S1' };
+  const s = studentPaymentSummary(st, [{ receiptNo: 'R1', studentId: 'S1', netTotal: 1800, method: 'Split', breakdown: [{ method: 'Cash', amount: 1000 }, { method: 'UPI', amount: 800 }] }]);
+  assert.equal(s.total, 1800);
+  assert.equal(s.modeLabel, 'Cash ₹1,000 + UPI ₹800');
+  const one = studentPaymentSummary(st, [{ receiptNo: 'R3', studentId: 'S1', netTotal: 900, method: 'Split', breakdown: [{ method: 'Card', amount: 900 }] }]);
+  assert.equal(one.modeLabel, 'Card');
+});
+
+test('payment summary: voided, refund and other students rows are excluded', () => {
+  const st = { id: 'S1' };
+  const rows = [
+    { receiptNo: 'R1', studentId: 'S1', netTotal: 1800, method: 'UPI' },
+    { receiptNo: 'R2', studentId: 'S1', netTotal: 700, method: 'Cash', voided: true },
+    { receiptNo: 'R3', studentId: 'S1', netTotal: 700, method: 'Cash', status: 'Voided' },
+    { receiptNo: 'REF-1', studentId: 'S1', netTotal: -300, method: 'Cash', type: 'Refund', isRefund: true },
+    { receiptNo: 'R9', studentId: 'S2', netTotal: 5000, method: 'Card' },
+  ];
+  const s = studentPaymentSummary(st, rows);
+  assert.equal(s.total, 1800);
+  assert.equal(s.modeLabel, 'UPI');
+  assert.equal(s.total, studentTotalPaid(st, rows));
+});
+
+test('payment summary: zero paid and fallback to student fields', () => {
+  assert.deepEqual(studentPaymentSummary({ id: 'S1' }, []), { total: 0, byMode: [], modeLabel: '' });
+  assert.deepEqual(studentPaymentSummary(null, []), { total: 0, byMode: [], modeLabel: '' });
+  // Rows exist but all voided -> zero, no fallback.
+  const v = studentPaymentSummary({ id: 'S1', amountPaid: 1200, paymentHistory: [{ receiptNo: 'R1', netTotal: 1200, method: 'Cash', voided: true }] }, []);
+  assert.equal(v.total, 0);
+  assert.equal(v.modeLabel, '');
+  // No rows at all -> fallback to amountPaid with student payment method.
+  const f = studentPaymentSummary({ id: 'S1', amountPaid: 1500, paymentMethod: 'Cash' }, []);
+  assert.equal(f.total, 1500);
+  assert.equal(f.modeLabel, 'Cash');
+  const g = studentPaymentSummary({ id: 'S1', amountPaid: 1500 }, []);
+  assert.equal(g.total, 1500);
+  assert.equal(g.modeLabel, '');
+});
+
+test('combinePaymentSummaries merges modes across students for bulk cancel', () => {
+  const a = studentPaymentSummary({ id: 'A' }, [{ receiptNo: 'RA', studentId: 'A', netTotal: 1000, method: 'Cash' }]);
+  const b = studentPaymentSummary({ id: 'B' }, [{ receiptNo: 'RB', studentId: 'B', netTotal: 800, method: 'UPI' }]);
+  const c = combinePaymentSummaries([a, b]);
+  assert.equal(c.total, 1800);
+  assert.equal(c.modeLabel, 'Cash ₹1,000 + UPI ₹800');
+  assert.equal(displayPaymentMode('Debit / Credit Card'), 'Card');
 });
