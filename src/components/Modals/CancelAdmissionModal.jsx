@@ -6,13 +6,14 @@ import {
   REFUND_PAYMENT_MODES,
   DEFAULT_REFUND_METHOD,
   validateCancelAdmissionForm,
+  formatRupees,
 } from '../../utils/cancelAdmission.js';
 
 /**
  * Clean, mobile-friendly Cancel Admission dialog (single student or bulk).
  * onConfirm({ reason, refundAmount, refundMethod }) must return true on success; the modal stays open otherwise.
  */
-export const CancelAdmissionModal = ({ isOpen, students = [], canRefund = false, onClose, onConfirm }) => {
+export const CancelAdmissionModal = ({ isOpen, students = [], paidTotal = 0, canRefund = false, onClose, onConfirm }) => {
   const [chip, setChip] = useState('');
   const [text, setText] = useState('');
   const [refundAmount, setRefundAmount] = useState('0');
@@ -35,6 +36,8 @@ export const CancelAdmissionModal = ({ isOpen, students = [], canRefund = false,
   const bulk = list.length > 1;
   const first = list[0];
   const amountNum = Number(refundAmount);
+  const paid = Math.max(0, Number(paidTotal) || 0);
+  const exceedsPaid = Number.isFinite(amountNum) && amountNum > 0 && (bulk ? amountNum * list.length : amountNum) > paid;
   const showModes = canRefund && Number.isFinite(amountNum) && amountNum > 0;
 
   const submit = (e) => {
@@ -144,9 +147,14 @@ export const CancelAdmissionModal = ({ isOpen, students = [], canRefund = false,
 
             {canRefund && (
               <div>
-                <label htmlFor="cancel-refund-amount" style={labelStyle}>
-                  Refund Amount (₹){bulk ? ' per student' : ''} <span style={{ fontWeight: 400, color: '#64748B' }}>· optional</span>
-                </label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                  <label htmlFor="cancel-refund-amount" style={{ ...labelStyle, marginBottom: 0 }}>
+                    Refund Amount (₹){bulk ? ' per student' : ''} <span style={{ fontWeight: 400, color: '#64748B' }}>· optional</span>
+                  </label>
+                  <span data-testid="cancel-paid-badge" style={{ fontSize: '12px', fontWeight: 700, color: '#047857', background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: '999px', padding: '3px 10px', whiteSpace: 'nowrap' }}>
+                    {bulk ? 'Total paid' : 'Paid'}: {formatRupees(paid)}
+                  </span>
+                </div>
                 <input
                   id="cancel-refund-amount"
                   data-testid="cancel-refund-amount"
@@ -159,6 +167,18 @@ export const CancelAdmissionModal = ({ isOpen, students = [], canRefund = false,
                   style={{ ...inputStyle, borderColor: errors.refundAmount ? '#F87171' : '#E2E8F0' }}
                 />
                 {errors.refundAmount && <div role="alert" style={{ fontSize: '12px', color: '#DC2626', marginTop: '6px' }}>{errors.refundAmount}</div>}
+                {Number.isFinite(amountNum) && amountNum > 0 && (
+                  <div data-testid="cancel-refund-of-paid" style={{ fontSize: '12px', marginTop: '6px', display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                    <span style={{ color: '#475569' }}>
+                      Refunding <strong style={{ color: '#0F172A' }}>{formatRupees(amountNum)}</strong>{bulk ? ' per student' : ''} out of <strong style={{ color: '#0F172A' }}>{formatRupees(paid)}</strong> paid{bulk ? ` by ${list.length} students` : ''}
+                    </span>
+                    {exceedsPaid && (
+                      <span data-testid="cancel-refund-exceeds" style={{ fontSize: '11px', fontWeight: 700, color: '#B45309', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '999px', padding: '2px 8px' }}>
+                        Exceeds {formatRupees(paid)} paid
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

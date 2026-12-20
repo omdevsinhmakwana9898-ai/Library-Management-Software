@@ -88,3 +88,47 @@ export function buildCancelRefundPayment(student, refundAmount, refundMethod, { 
     ...extra,
   };
 }
+
+const isVoidedRow = (p) => !!(p && (p.voided === true || p.status === 'Voided'));
+const rowAmount = (p) => Number(p?.netTotal ?? p?.amount ?? 0) || 0;
+
+/**
+ * Total the student actually paid: sum of non-voided, positive payment rows
+ * (student.paymentHistory plus ledger rows for that student, de-duplicated by receipt).
+ * Refund / cancellation rows (negative) and voided rows are ignored.
+ * Falls back to student.amountPaid / student.totalPaid only when the student has no payment rows at all.
+ */
+export function studentTotalPaid(student, payments = []) {
+  if (!student) return 0;
+  const ids = new Set([student.id, student.studentId].filter(v => v !== undefined && v !== null && v !== '').map(String));
+  const rows = [];
+  const seen = new Set();
+  const add = (p) => {
+    if (!p) return;
+    const key = p.receiptNo || p.id;
+    if (key) {
+      if (seen.has(String(key))) return;
+      seen.add(String(key));
+    }
+    rows.push(p);
+  };
+  (Array.isArray(student.paymentHistory) ? student.paymentHistory : []).forEach(add);
+  (Array.isArray(payments) ? payments : []).forEach(p => {
+    if (p && p.studentId !== undefined && p.studentId !== null && ids.has(String(p.studentId))) add(p);
+  });
+  if (rows.length === 0) {
+    const fallback = Number(student.amountPaid ?? student.totalPaid ?? 0);
+    return Number.isFinite(fallback) && fallback > 0 ? fallback : 0;
+  }
+  const total = rows.reduce((sum, p) => {
+    if (isVoidedRow(p) || p.isRefund === true || p.type === 'Refund') return sum;
+    const amt = rowAmount(p);
+    return amt > 0 ? sum + amt : sum;
+  }, 0);
+  return Math.round(total * 100) / 100;
+}
+
+export function formatRupees(n) {
+  const v = Number(n) || 0;
+  return `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}

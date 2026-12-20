@@ -111,3 +111,47 @@ test('refund payment records the chosen mode and stays a Refund in reports', () 
   assert.equal(normalizeRefundMethod('Bitcoin'), 'Cash');
   assert.equal(buildCancelRefundPayment({ id: 'S1' }, 10).method, 'Cash');
 });
+
+import { studentTotalPaid, formatRupees } from '../src/utils/cancelAdmission.js';
+
+test('studentTotalPaid sums non-voided positive payments and ignores voided/refund rows', () => {
+  const student = {
+    id: 'S1',
+    paymentHistory: [
+      { receiptNo: 'R1', netTotal: 1000 },
+      { receiptNo: 'R2', netTotal: 800 },
+      { receiptNo: 'R3', netTotal: 500, voided: true },
+      { receiptNo: 'R4', netTotal: 300, status: 'Voided' },
+      { receiptNo: 'REF-1', netTotal: -200, type: 'Refund', isRefund: true },
+    ],
+  };
+  const ledger = [
+    { receiptNo: 'R2', studentId: 'S1', netTotal: 800 }, // duplicate of history row
+    { receiptNo: 'R5', studentId: 'S1', amount: 250 },
+    { receiptNo: 'R9', studentId: 'S2', netTotal: 999 },
+  ];
+  assert.equal(studentTotalPaid(student, ledger), 2050);
+});
+
+test('studentTotalPaid falls back to amountPaid/totalPaid only when there are no payment rows, and handles 0', () => {
+  assert.equal(studentTotalPaid({ id: 'S1', amountPaid: 1200 }, []), 1200);
+  assert.equal(studentTotalPaid({ id: 'S1', totalPaid: '900' }, []), 900);
+  assert.equal(studentTotalPaid({ id: 'S1' }, []), 0);
+  assert.equal(studentTotalPaid({ id: 'S1', amountPaid: 1200, paymentHistory: [{ receiptNo: 'R1', netTotal: 1200, voided: true }] }, []), 0);
+  assert.equal(studentTotalPaid(null, []), 0);
+  assert.equal(formatRupees(1800), '₹1,800');
+  assert.equal(formatRupees(0), '₹0');
+});
+
+test('modal shows paid badge and refund-out-of-paid line with exceed warning', () => {
+  const m = read('../src/components/Modals/CancelAdmissionModal.jsx');
+  const sm = read('../src/components/StudentManager.jsx');
+  assert.match(m, /paidTotal = 0/);
+  assert.match(m, /cancel-paid-badge/);
+  assert.match(m, /cancel-refund-of-paid/);
+  assert.match(m, /out of <strong/);
+  assert.match(m, /cancel-refund-exceeds/);
+  assert.match(m, /Exceeds \{formatRupees\(paid\)\} paid/);
+  assert.match(sm, /paidTotal=\{/);
+  assert.match(sm, /studentTotalPaid\(st, payments\)/);
+});

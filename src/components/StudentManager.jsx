@@ -19,6 +19,7 @@ import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { BulkStudentModal } from './Modals/BulkStudentModal';
 import { EditStudentModal } from './Modals/EditStudentModal';
 import { CancelAdmissionModal } from './Modals/CancelAdmissionModal';
+import { studentTotalPaid } from '../utils/cancelAdmission.js';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
@@ -242,7 +243,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     settings, students, branches, sections, activeBranchId, setActiveBranchId, plans, shifts, seatTypes, 
     renewSubscription, changeSeat, extendStudentDueDate, archiveStudent,
     cancelAdmission, cancelRenewalTransaction, getValidDesksList, getAvailableEligibleSeats, 
-    currentStaff, waitingList, removeFromWaitingList, updateWaitingListStatus, hasPermission, updateStudentDetails,
+    payments, currentStaff, waitingList, removeFromWaitingList, updateWaitingListStatus, hasPermission, updateStudentDetails,
     lockedStaffId, lockedBranchId, lockedBranchIds, getMatchingPlans, todayStr, readOnly: isReadOnly, updatePaymentProofs, canManagePaymentProofs, syncNow
   } = useLibrary();
   const { user, subscriptionAccess } = useAuth() || {};
@@ -2669,6 +2670,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
           <CancelAdmissionModal
             isOpen={Boolean(cancelTarget)}
             students={cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]}
+            paidTotal={(cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]).filter(Boolean).reduce((sum, st) => sum + studentTotalPaid(st, payments), 0)}
             canRefund={canProcessRefunds}
             onClose={() => setCancelTarget(null)}
             onConfirm={handleCancelConfirm}
