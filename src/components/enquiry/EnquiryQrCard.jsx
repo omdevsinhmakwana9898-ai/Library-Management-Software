@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { withAbsoluteUrl } from '../../utils/enquiry';
-import { DEFAULT_POSTER, POSTER_THEMES, normalizePoster, posterDocumentHtml, posterFacilities } from '../../utils/enquiryPoster';
+import { DEFAULT_POSTER, POSTER_SCAN_LABEL, POSTER_THEMES, normalizePoster, posterDocumentHtml, posterFacilities } from '../../utils/enquiryPoster';
 import { buildPosterPdf } from '../../utils/posterPdf';
 import QRCode from 'qrcode';
-import { Copy, Download, Pencil, Printer, RefreshCw, Share2 } from 'lucide-react';
+import { Copy, Download, MapPin, Pencil, Phone, Printer, RefreshCw, Share2 } from 'lucide-react';
 import { api } from '../../utils/api';
 import { useAuth } from '../../auth/AuthContext';
 import { useLibrary } from '../../context/LibraryContext';
@@ -56,22 +56,53 @@ function downloadBlob(blob, filename) {
 
 function PosterPreview({ poster, libraryName, logoUrl, qr }) {
   const theme = POSTER_THEMES[poster.theme] || POSTER_THEMES.classic;
+  const facilities = posterFacilities(poster);
+  const showLogo = poster.showLogo !== false;
+  const clamp = { display: '-webkit-box', WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' };
+  const contacts = [
+    poster.showPhone && poster.phone ? { icon: Phone, text: poster.phone } : null,
+    poster.showAddress && poster.address ? { icon: MapPin, text: poster.address } : null,
+  ].filter(Boolean);
   return (
-    <div aria-label="Poster preview" style={{ background: theme.bg, color: theme.ink, borderRadius: 12, padding: 12, border: '1px solid var(--border, #e5e7eb)' }}>
-      <div style={{ background: theme.band, color: '#fff', borderRadius: 10, padding: 12, textAlign: 'center' }}>
-        {poster.showLogo && logoUrl && <img src={logoUrl} alt="" style={{ width: 36, height: 36, objectFit: 'contain' }} />}
-        <div style={{ fontWeight: 700, fontSize: 16 }}>{poster.heading}</div>
-        <div style={{ fontSize: 12, marginTop: 4 }}>{poster.message}</div>
-      </div>
-      {qr && <img src={qr} alt="" width={120} height={120} style={{ display: 'block', margin: '10px auto', background: '#fff' }} />}
-      {posterFacilities(poster).length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
-          {posterFacilities(poster).map(item => <span key={item} style={{ fontSize: 11, border: `1px solid ${theme.accent}`, color: theme.accent, borderRadius: 99, padding: '2px 8px' }}>{item}</span>)}
+    <div aria-label="Poster preview" style={{ background: theme.bg, color: theme.ink, borderRadius: 12, padding: 'clamp(10px, 3.5vw, 18px)', border: '1px solid var(--border, #e5e7eb)', aspectRatio: '210 / 297', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflow: 'hidden', boxSizing: 'border-box', maxWidth: 420, margin: '0 auto', width: '100%', containerType: 'inline-size' }}>
+      <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: '4%', background: theme.band, color: '#fff', borderRadius: 10, padding: '4% 4.5%', textAlign: showLogo ? 'left' : 'center', justifyContent: showLogo ? 'flex-start' : 'center', minWidth: 0 }}>
+        {showLogo && (
+          <div style={{ flex: '0 0 auto', width: '17%', aspectRatio: '1 / 1', background: '#fff', borderRadius: '14%', padding: '1.2%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 0 2px rgba(255,255,255,.35)', boxSizing: 'border-box' }}>
+            {logoUrl
+              ? <img src={logoUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', borderRadius: '10%' }} />
+              : <span style={{ fontWeight: 700, fontSize: '9cqw', lineHeight: 1, color: theme.band, fontFamily: 'Georgia, "Times New Roman", serif' }}>{String(libraryName || poster.heading || 'L').trim().slice(0, 1).toUpperCase() || 'L'}</span>}
+          </div>
+        )}
+        <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 'clamp(14px, 6.2cqw, 24px)', lineHeight: 1.12, fontFamily: 'Georgia, "Times New Roman", serif', ...clamp, WebkitLineClamp: 2 }}>{poster.heading}</div>
+          <div style={{ fontSize: 'clamp(10px, 3.1cqw, 13px)', lineHeight: 1.35, marginTop: 3, opacity: 0.95, ...clamp, WebkitLineClamp: 4 }}>{poster.message}</div>
         </div>
-      )}
-      {poster.showPhone && <div style={{ textAlign: 'center', fontSize: 12 }}>{poster.phone}</div>}
-      {poster.showAddress && <div style={{ textAlign: 'center', fontSize: 12 }}>{poster.address}</div>}
-      <div style={{ textAlign: 'center', fontSize: 11, opacity: 0.7, marginTop: 6 }}>{libraryName} · Scan to enquire</div>
+      </div>
+      <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '4%', padding: '4% 0' }}>
+        <div style={{ background: '#fff', border: `2px solid ${theme.accent}`, borderRadius: 12, padding: '4% 4% 3.5%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, width: '78%', boxSizing: 'border-box', boxShadow: '0 3px 10px rgba(15,23,42,.08)' }}>
+          {qr && <img src={qr} alt="Enquiry QR code" style={{ display: 'block', width: '100%', aspectRatio: '1 / 1', background: '#fff' }} />}
+          <span style={{ fontSize: 'clamp(6px, 2cqw, 8.5px)', fontWeight: 700, letterSpacing: 0.4, color: '#fff', background: theme.accent, borderRadius: 99, padding: '3px 8px', whiteSpace: 'nowrap', maxWidth: '100%', textAlign: 'center' }}>{POSTER_SCAN_LABEL}</span>
+        </div>
+        {facilities.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center', maxWidth: '94%' }}>
+            {facilities.map(item => <span key={item} style={{ fontSize: 'clamp(9px, 2.7cqw, 11px)', border: `1px solid ${theme.accent}`, color: theme.accent, background: 'rgba(255,255,255,.55)', borderRadius: 99, padding: '2px 8px' }}>{item}</span>)}
+          </div>
+        )}
+      </div>
+      <div style={{ flex: '0 0 auto' }}>
+        {contacts.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: '4px 14px', fontSize: 'clamp(10px, 3cqw, 12px)', marginBottom: 6 }}>
+            {contacts.map(({ icon: Icon, text }) => (
+              <span key={text} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', overflowWrap: 'anywhere' }}>
+                <Icon size={13} color={theme.accent} style={{ flex: '0 0 auto' }} aria-hidden="true" />
+                <span>{text}</span>
+              </span>
+            ))}
+          </div>
+        )}
+        <div style={{ borderTop: `1px solid ${theme.accent}`, opacity: 0.35, marginBottom: 5 }} />
+        <div style={{ textAlign: 'center', fontSize: 'clamp(9px, 2.5cqw, 11px)', opacity: 0.7 }}>{libraryName} · Scan to enquire</div>
+      </div>
     </div>
   );
 }
