@@ -384,11 +384,31 @@ test('public enquiry hides seats when toggle is off and saves preferred vacant s
   assert.equal(okRes.status, 201, JSON.stringify(okRes.body));
   assert.equal(await models.students.countDocuments({ tenantId: 'lib-b' }), studentsBefore);
 
-  // Seat 2 is STILL vacant on subsequent GET
+  // With default 48:00h hold timer, Seat 2 is now HELD on subsequent GET (with zero enquirer PII)
   const pubAfter = await call('GET', `/api/public/enquiry/${link.token}`);
-  assert.equal(pubAfter.body.seatSections[0].seats.find(s => s.id === 'st-2').status, 'vacant');
+  const seat2After = pubAfter.body.seatSections[0].seats.find(s => s.id === 'st-2');
+  assert.equal(seat2After.status, 'held');
+  assert.equal(seat2After.tone, 'held');
+  assert.equal(JSON.stringify(pubAfter.body).includes('Kiran Patel'), false);
+  assert.equal(JSON.stringify(pubAfter.body).includes('9876500002'), false);
 
-  // Waiting list returns preferred seat metadata
+  // Another applicant trying to pick held Seat 2 is rejected
+  const blockedSecond = await call('POST', `/api/public/enquiry/${link.token}`, {
+    body: {
+      name: 'Second Applicant',
+      mobile: '9876500003',
+      gender: 'male',
+      branchId: 'br-seat',
+      sectionId: 'sec-seat',
+      preferredSectionId: 'sec-seat',
+      preferredSeatId: 'st-2',
+      preferredSeatNo: '2',
+    },
+  });
+  assert.equal(blockedSecond.status, 400);
+  assert.match(blockedSecond.body.error, /held/i);
+
+  // Waiting list returns preferred seat metadata + active hold timestamp
   const list = await call('GET', '/api/enquiries', { token: ctx.tokens.b });
   const saved = list.body.items.find(i => i.name === 'Kiran Patel');
   assert.ok(saved);
@@ -396,4 +416,89 @@ test('public enquiry hides seats when toggle is off and saves preferred vacant s
   assert.equal(saved.preferredSectionName, 'Quiet Hall');
   assert.equal(saved.preferredSeatId, 'st-2');
   assert.equal(saved.preferredSeatNo, '2');
+  assert.equal(saved.seatHoldActive, true);
+  assert.ok(saved.seatHoldUntil);
+});
+
+test('enquiry seat hold lifecycle: same-seat admit, different-seat admit, remove, timer expiry, and authority override', async () => {
+  const link = await linkOf(ctx.tokens.b);
+  assert.equal((await call('POST', '/api/seats', { token: ctx.tokens.b, body: { id: 'st-3', name: '3', branchId: 'br-seat', sectionId: 'sec-seat', seatTypeId: 'fixed' } })).status, 201);
+  assert.equal((await call('POST', '/api/seats', { token: ctx.tokens.b, body: { id: 'st-4', name: '4', branchId: 'br-seat', sectionId: 'sec-seat', seatTypeId: 'fixed' } })).status, 201);
+  assert.equal((await call('POST', '/api/seats', { token: ctx.tokens.b, body: { id: 'st-5', name: '5', branchId: 'br-seat', sectionId: 'sec-seat', seatTypeId: 'fixed' } })).status, 201);
+  assert.equal((await call('POST', '/api/seats', { token: ctx.tokens.b, body: { id: 'st-6', name: '6', branchId: 'br-seat', sectionId: 'sec-seat', seatTypeId: 'fixed' } })).status, 201);
+
+  const seatStatus = async (seatId) => {
+    const r = await call('GET', `/api/public/enquiry/${link.token}`);
+    assert.equal(r.status, 200);
+    return r.body.seatSections[0].seats.find(s => s.id === seatId);
+  };
+
+  // Rule 1: Admitted with SAME seat -> enquiry admitted, hold cleared, seat occupied by student subscription
+  const list1 = await call('GET', '/api/enquiries', { token: ctx.tokens.b });
+  const kiran = list1.body.items.find(i => i.name === 'Kiran Patel');
+  assert.ok(kiran);
+  assert.equal((await call('POST', '/api/students', {
+    token: ctx.tokens.b,
+    body: { id: 'stu-kiran', name: 'Kiran Patel', phone: '9876500002', gender: 'Female', branchId: 'br-seat', sectionId: 'sec-seat', seatNo: '2', status: 'Active', expiryDate: '2099-01-01' },
+  })).status, 201);
+  const admitSame = await call('PATCH', `/api/enquiries/${kiran.id}`, { token: ctx.tokens.b, body: { status: 'admitted' } });
+  assert.equal(admitSame.status, 200);
+  assert.equal(admitSame.body.seatHoldUntil, null);
+  assert.equal(admitSame.body.seatHoldActive, false);
+  const s2 = await seatStatus('st-2');
+  assert.equal(s2.status, 'occupied');
+  assert.equal(s2.tone, 'female');
+
+  // Rule 2: Admitted with DIFFERENT seat -> originally held seat immediately becomes VACANT again
+  assert.equal((await call('POST', `/api/public/enquiry/${link.token}`, {
+    body: { name: 'Rohan', mobile: '9876500010', gender: 'male', branchId: 'br-seat', sectionId: 'sec-seat', preferredSectionId: 'sec-seat', preferredSeatId: 'st-3', preferredSeatNo: '3' },
+  })).status, 201);
+  assert.equal((await seatStatus('st-3')).status, 'held');
+  const rohan = (await call('GET', '/api/enquiries', { token: ctx.tokens.b })).body.items.find(i => i.name === 'Rohan');
+  assert.equal((await call('POST', '/api/students', {
+    token: ctx.tokens.b,
+    body: { id: 'stu-rohan', name: 'Rohan', phone: '9876500010', gender: 'Male', branchId: 'br-seat', sectionId: 'sec-seat', seatNo: '4', status: 'Active', expiryDate: '2099-01-01' },
+  })).status, 201);
+  assert.equal((await call('PATCH', `/api/enquiries/${rohan.id}`, { token: ctx.tokens.b, body: { status: 'admitted' } })).status, 200);
+  assert.equal((await seatStatus('st-3')).status, 'vacant');
+  assert.equal((await seatStatus('st-4')).status, 'occupied');
+
+  // Rule 3: Enquiry removed -> held seat immediately becomes VACANT
+  assert.equal((await call('POST', `/api/public/enquiry/${link.token}`, {
+    body: { name: 'Meera', mobile: '9876500011', gender: 'female', branchId: 'br-seat', sectionId: 'sec-seat', preferredSectionId: 'sec-seat', preferredSeatId: 'st-5', preferredSeatNo: '5' },
+  })).status, 201);
+  assert.equal((await seatStatus('st-5')).status, 'held');
+  const meera = (await call('GET', '/api/enquiries', { token: ctx.tokens.b })).body.items.find(i => i.name === 'Meera');
+  const rem = await call('PATCH', `/api/enquiries/${meera.id}`, { token: ctx.tokens.b, body: { status: 'removed' } });
+  assert.equal(rem.status, 200);
+  assert.equal(rem.body.seatHoldUntil, null);
+  assert.equal((await seatStatus('st-5')).status, 'vacant');
+
+  // Rule 4: Hold timer finishes -> seat automatically becomes VACANT while enquiry stays waiting
+  assert.equal((await call('POST', `/api/public/enquiry/${link.token}`, {
+    body: { name: 'Timer User', mobile: '9876500012', gender: 'male', branchId: 'br-seat', sectionId: 'sec-seat', preferredSectionId: 'sec-seat', preferredSeatId: 'st-5', preferredSeatNo: '5' },
+  })).status, 201);
+  assert.equal((await seatStatus('st-5')).status, 'held');
+  await Enquiry.updateOne({ tenantId: 'lib-b', mobile: '919876500012' }, { $set: { seatHoldUntil: new Date(Date.now() - 60_000) } });
+  assert.equal((await seatStatus('st-5')).status, 'vacant');
+  const timerItem = (await call('GET', '/api/enquiries', { token: ctx.tokens.b })).body.items.find(i => i.name === 'Timer User');
+  assert.equal(timerItem.status, 'waiting');
+  assert.equal(timerItem.seatHoldActive, false);
+
+  // Rule 5: Authority override -> staff directly books held seat for ANOTHER student, hold is released automatically
+  assert.equal((await call('POST', `/api/public/enquiry/${link.token}`, {
+    body: { name: 'Held Enquirer', mobile: '9876500013', gender: 'female', branchId: 'br-seat', sectionId: 'sec-seat', preferredSectionId: 'sec-seat', preferredSeatId: 'st-6', preferredSeatNo: '6' },
+  })).status, 201);
+  const holdsBefore = await call('GET', '/api/enquiries/seat-holds', { token: ctx.tokens.b });
+  assert.equal(holdsBefore.status, 200);
+  assert.ok(holdsBefore.body.items.some(h => h.preferredSeatNo === '6' && h.name === 'Held Enquirer'));
+  assert.equal((await call('POST', '/api/students', {
+    token: ctx.tokens.b,
+    body: { id: 'stu-override', name: 'Walkin Override', phone: '9876500099', gender: 'Male', branchId: 'br-seat', sectionId: 'sec-seat', seatNo: '6', status: 'Active', expiryDate: '2099-01-01' },
+  })).status, 201);
+  const holdsAfter = await call('GET', '/api/enquiries/seat-holds', { token: ctx.tokens.b });
+  assert.equal(holdsAfter.body.items.some(h => h.preferredSeatNo === '6'), false);
+  const s6 = await seatStatus('st-6');
+  assert.equal(s6.status, 'occupied');
+  assert.equal(s6.tone, 'male');
 });

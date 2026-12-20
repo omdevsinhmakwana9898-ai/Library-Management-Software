@@ -43,6 +43,8 @@ import { DurationEntry, DurationModeToggle } from './DurationEntry';
 import { isAdmissionVoid } from '../utils/admissionVoid.js';
 import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
 import { WaitingList } from './enquiry/WaitingList';
+import { findActiveSeatHold } from '../utils/enquiry';
+import { SeatHoldOverrideModal } from './enquiry/SeatHoldOverrideModal';
 import { useWaitingEnquiryCount } from './enquiry/useWaitingEnquiryCount';
 import { badgeCount } from '../utils/enquiry';
 import { useAuth } from '../auth/AuthContext';
@@ -393,6 +395,18 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const [newSeatNo, setNewSeatNo] = useState('');
   const [newShiftId, setNewShiftId] = useState('');
   const [seatChangeReason, setSeatChangeReason] = useState('');
+  const [enquirySeatHolds, setEnquirySeatHolds] = useState([]);
+  const [pendingSeatChangeHold, setPendingSeatChangeHold] = useState(null);
+  const [seatChangeOverrideBusy, setSeatChangeOverrideBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isSeatModalOpen) { setPendingSeatChangeHold(null); return; }
+    let cancelled = false;
+    api.enquirySeatHolds()
+      .then((res) => { if (!cancelled) setEnquirySeatHolds(res?.items || []); })
+      .catch(() => { if (!cancelled) setEnquirySeatHolds([]); });
+    return () => { cancelled = true; };
+  }, [isSeatModalOpen]);
 
   // Document preview & extension state
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -858,9 +872,19 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     return { amount: r.amount, days: r.remainingDays, oldFee, newFee, totalDays, newPlanId: newPlan.id, moveDate: todayStr, paidUntil: selectedStudent.expiryDate, suggestedAmount: r.amount };
   })();
 
-  const handleExecuteSeatChange = async (e) => {
-    e.preventDefault();
+  const handleExecuteSeatChange = async (e, { bypassHoldCheck = false } = {}) => {
+    e?.preventDefault?.();
     if (!selectedStudent || !newSeatNo || !newShiftId || !newBlockId || !newSeatTypeId) return;
+    if (!bypassHoldCheck) {
+      const conflictHold = findActiveSeatHold(enquirySeatHolds, {
+        seatNo: newSeatNo,
+        sectionId: newBlockId,
+      });
+      if (conflictHold) {
+        setPendingSeatChangeHold(conflictHold);
+        return;
+      }
+    }
     const effectiveBranchId = relocateBranchId || selectedStudent.branchId;
     if (relocPriceChange && relocPriceChange.amount > 0 && relocCollect) {
       const relocRefErr = paymentReferenceError({ method: relocMethod, referenceNo: relocReferenceNo });
@@ -886,6 +910,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     } : null;
     const success = await changeSeat(selectedStudent.id, newBlockId, newSeatTypeId, newSeatNo, seatChangeReason, newShiftId, effectiveBranchId, priceChange);
     if (success !== false) {
+      window.dispatchEvent(new CustomEvent('libos:enquiries-changed'));
       toast.success(`Desk for ${selectedStudent.name} updated to ${newSeatNo}`);
       setIsSeatModalOpen(false);
       setNewSeatNo('');
@@ -2530,9 +2555,10 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       ) : (
                         <>
                           <option value="" disabled>Select an available seat</option>
-                          {availableRelocateSeats.map(s => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
+                          {availableRelocateSeats.map(s => {
+                            const held = findActiveSeatHold(enquirySeatHolds, { seatNo: s, sectionId: newBlockId });
+                            return <option key={s} value={s}>{held ? `${s} (Enquiry Hold)` : s}</option>;
+                          })}
                         </>
                       )}
                     </select>
@@ -2572,6 +2598,22 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
           </motion.div>
         )}
       </AnimatePresence>
+
+      <SeatHoldOverrideModal
+        hold={pendingSeatChangeHold}
+        seatNo={newSeatNo}
+        busy={seatChangeOverrideBusy}
+        onChooseAnother={() => setPendingSeatChangeHold(null)}
+        onProceed={async () => {
+          setSeatChangeOverrideBusy(true);
+          try {
+            setPendingSeatChangeHold(null);
+            await handleExecuteSeatChange(null, { bypassHoldCheck: true });
+          } finally {
+            setSeatChangeOverrideBusy(false);
+          }
+        }}
+      />
 
       <StudentPhotoLightbox
         src={photoLightbox?.src}

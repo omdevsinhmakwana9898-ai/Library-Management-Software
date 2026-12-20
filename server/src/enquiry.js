@@ -33,10 +33,12 @@ const enquirySchema = new mongoose.Schema({
   photo: { type: String, default: '' },
   message: { type: String, default: '' },
   preferredPlan: { type: String, default: '' },
+  seatHoldUntil: { type: Date, default: null },
   status: { type: String, enum: STATUSES, default: 'waiting', index: true },
   source: { type: String, default: 'qr' },
 }, { timestamps: true });
 enquirySchema.index({ tenantId: 1, mobile: 1, createdAt: -1 });
+enquirySchema.index({ tenantId: 1, status: 1, seatHoldUntil: 1 });
 enquirySchema.plugin(tenantGuard);
 export const Enquiry = mongoose.models.Enquiry || mongoose.model('Enquiry', enquirySchema);
 
@@ -68,7 +70,15 @@ export async function ensureEnquiryToken(libraryId) {
   return null;
 }
 
-function pub(doc) {
+function pub(doc, now = Date.now()) {
+  const holdMs = doc.seatHoldUntil ? new Date(doc.seatHoldUntil).getTime() : NaN;
+  const seatHoldUntil = Number.isFinite(holdMs) ? new Date(holdMs).toISOString() : null;
+  const seatHoldActive = Boolean(
+    doc.status === 'waiting' &&
+    (doc.preferredSeatId || doc.preferredSeatNo) &&
+    Number.isFinite(holdMs) &&
+    holdMs > now
+  );
   return {
     id: String(doc._id),
     name: doc.name,
@@ -82,6 +92,8 @@ function pub(doc) {
     preferredSectionName: doc.preferredSectionName || '',
     preferredSeatId: doc.preferredSeatId || '',
     preferredSeatNo: doc.preferredSeatNo || '',
+    seatHoldUntil,
+    seatHoldActive,
     message: doc.message || '',
     preferredPlan: doc.preferredPlan || '',
     status: doc.status,
@@ -162,16 +174,24 @@ function isRealSeatNo(value) {
  * Build anonymized section-wise seat availability for the public enquiry form.
  * NEVER includes student names, phones, fees, or any private tenant data.
  */
-export function buildPublicSeatSections({ branches = [], sections = [], seats = [], students = [], settings = null, today = todayIST() }) {
+export function buildPublicSeatSections({ branches = [], sections = [], seats = [], students = [], heldEnquiries = [], settings = null, today = todayIST(), now = Date.now() }) {
   const branchNameById = new Map(
     (branches || []).filter(b => b && b.id && b.name).map(b => [String(b.id), String(b.name)])
   );
   const activeHolders = (students || []).filter(
     (st) => st && isRealSeatNo(st.seatNo) && holdsDesk(st, settings, today)
   );
+  const currentMs = now instanceof Date ? now.getTime() : Number(now);
+  const activeEnquiryHolds = (heldEnquiries || []).filter((e) => {
+    if (!e || (e.status && e.status !== 'waiting')) return false;
+    if (!e.seatHoldUntil) return false;
+    const until = new Date(e.seatHoldUntil).getTime();
+    if (!Number.isFinite(until) || until <= currentMs) return false;
+    return Boolean(String(e.preferredSeatId || '').trim() || String(e.preferredSeatNo || '').trim());
+  });
   // Mirrors SeatMap occupancyStatusClass: maintenance -> maintenance, occupied -> male/female colour,
-  // otherwise vacant (an unavailable desk is shown as vacant). Only a colour tone is exposed, never student data.
-  const seatTone = (seat, seatName, secId, branchId) => {
+  // active enquiry hold -> held, otherwise vacant. Only a colour tone is exposed, never student or enquirer PII.
+  const seatTone = (seat, seatId, seatName, secId, branchId) => {
     if (seat.isMaintenance || seat.status === 'maintenance') return 'maintenance';
     const holder = activeHolders.find((st) => {
       if (String(st.seatNo).trim() !== seatName) return false;
@@ -183,6 +203,17 @@ export function buildPublicSeatSections({ branches = [], sections = [], seats = 
     });
     if (holder) return holder.gender === 'Female' ? 'female' : 'male';
     if (seat.isDisabled || seat.status === 'unavailable') return 'blocked';
+    const held = activeEnquiryHolds.find((e) => {
+      const eSeatId = String(e.preferredSeatId || '').trim();
+      const eSeatNo = String(e.preferredSeatNo || '').trim();
+      if (eSeatId && seatId && eSeatId === seatId) return true;
+      if (eSeatNo && eSeatNo === seatName) {
+        const eSec = String(e.preferredSectionId || e.sectionId || '').trim();
+        if (!secId || !eSec || eSec === secId) return true;
+      }
+      return false;
+    });
+    if (held) return 'held';
     return 'vacant';
   };
 
@@ -195,12 +226,13 @@ export function buildPublicSeatSections({ branches = [], sections = [], seats = 
       .filter((seat) => seat && String(seat.sectionId || '') === secId && isRealSeatNo(seat.name || seat.seatNumber))
       .map((seat) => {
         const seatName = String(seat.name || seat.seatNumber).trim();
-        const tone = seatTone(seat, seatName, secId, branchId);
+        const seatId = String(seat.id || seat._key || `${secId}-${seatName}`);
+        const tone = seatTone(seat, seatId, seatName, secId, branchId);
         return {
-          id: String(seat.id || seat._key || `${secId}-${seatName}`),
+          id: seatId,
           name: seatName,
           seatTypeId: String(seat.seatTypeId || ''),
-          status: tone === 'vacant' ? 'vacant' : 'occupied',
+          status: tone === 'vacant' ? 'vacant' : (tone === 'held' ? 'held' : 'occupied'),
           tone,
         };
       })
@@ -219,20 +251,63 @@ export function buildPublicSeatSections({ branches = [], sections = [], seats = 
   return out;
 }
 
-async function loadPublicSeatSections(tenantId, cat, form) {
+async function loadPublicSeatSections(tenantId, cat, form, { excludeMobile } = {}) {
   if (!form.showVacantSeats) return [];
-  const [seats, students] = await Promise.all([
+  const now = new Date();
+  const [seats, students, rawHolds] = await Promise.all([
     models.seats.find({ tenantId }).select('id _key name seatNumber branchId sectionId seatTypeId isMaintenance isDisabled status').lean(),
     models.students.find({ tenantId }).select('seatNo gender branchId sectionId status expiryDate joiningDate graceDaysSnapshot expiredPeriodDaysSnapshot customGraceDays').lean(),
+    Enquiry.find({
+      tenantId,
+      status: 'waiting',
+      seatHoldUntil: { $gt: now },
+      $or: [{ preferredSeatId: { $ne: '' } }, { preferredSeatNo: { $ne: '' } }],
+    }).select('preferredSeatId preferredSeatNo preferredSectionId sectionId status seatHoldUntil mobile').lean(),
   ]);
+  const heldEnquiries = excludeMobile
+    ? rawHolds.filter((e) => e.mobile !== excludeMobile)
+    : rawHolds;
   const sectionPool = form.sections && form.sections.length > 0 ? form.sections : cat.sections;
   return buildPublicSeatSections({
     branches: cat.branches,
     sections: sectionPool,
     seats,
     students,
+    heldEnquiries,
     settings: cat.settings,
+    now: now.getTime(),
   });
+}
+
+/** Release active enquiry holds on any seats now assigned to a student (authority override / admission). */
+export async function releaseEnquirySeatHolds(tenantId, entries = []) {
+  const real = (entries || [])
+    .map((e) => ({
+      seatNo: String(e?.seatNo || '').trim(),
+      sectionId: String(e?.sectionId || '').trim(),
+    }))
+    .filter((e) => isRealSeatNo(e.seatNo));
+  if (!tenantId || real.length === 0) return 0;
+  const now = new Date();
+  let modified = 0;
+  for (const { seatNo, sectionId } of real) {
+    const filter = {
+      tenantId,
+      status: 'waiting',
+      seatHoldUntil: { $gt: now },
+      preferredSeatNo: seatNo,
+    };
+    if (sectionId) {
+      filter.$or = [
+        { preferredSectionId: sectionId },
+        { preferredSectionId: '', sectionId },
+        { preferredSectionId: '', sectionId: '' },
+      ];
+    }
+    const r = await Enquiry.updateMany(filter, { $set: { seatHoldUntil: null } });
+    modified += r?.modifiedCount || 0;
+  }
+  return modified;
 }
 
 function resolveSeatPreference(seatSections, body, fallbackSectionId) {
@@ -257,6 +332,9 @@ function resolveSeatPreference(seatSections, body, fallbackSectionId) {
     (seat) => (rawSeatId && seat.id === rawSeatId) || (rawSeatNo && seat.name === rawSeatNo)
   );
   if (!matchedSeat) return { error: 'Selected seat was not found in this section' };
+  if (matchedSeat.status === 'held') {
+    return { error: 'That seat is currently held by another enquiry. Choose a vacant seat or submit without selecting one.' };
+  }
   if (matchedSeat.status !== 'vacant') {
     return { error: 'That seat is currently occupied. Choose a vacant seat or submit without selecting one.' };
   }
@@ -373,13 +451,19 @@ export function createPublicEnquiryRouter() {
 
     let seatPref = { preferredSectionId: '', preferredSectionName: '', preferredSeatId: '', preferredSeatNo: '' };
     if (form.showVacantSeats) {
-      const seatSections = await loadPublicSeatSections(lib.libraryId, cat, form);
+      const seatSections = await loadPublicSeatSections(lib.libraryId, cat, form, { excludeMobile: mobile });
       seatPref = resolveSeatPreference(seatSections, b, place.sectionId);
       if (seatPref.error) return res.status(400).json({ error: seatPref.error });
     }
 
+    const holdMinutes = form.showVacantSeats ? Number(form.seatHoldMinutes || 0) : 0;
+    const hasSeatSelection = Boolean(seatPref.preferredSeatId || seatPref.preferredSeatNo);
+    const seatHoldUntil = hasSeatSelection && holdMinutes > 0
+      ? new Date(Date.now() + holdMinutes * 60 * 1000)
+      : null;
+
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const existing = await Enquiry.findOne({ tenantId: lib.libraryId, mobile, createdAt: { $gte: since } }).sort({ createdAt: -1 });
+    const existing = await Enquiry.findOne({ tenantId: lib.libraryId, mobile, status: 'waiting', createdAt: { $gte: since } }).sort({ createdAt: -1 });
     if (existing) {
       existing.name = name;
       existing.email = emailRaw || null;
@@ -393,6 +477,7 @@ export function createPublicEnquiryRouter() {
         existing.preferredSectionName = seatPref.preferredSectionName;
         existing.preferredSeatId = seatPref.preferredSeatId;
         existing.preferredSeatNo = seatPref.preferredSeatNo;
+        existing.seatHoldUntil = seatHoldUntil;
       }
       if (aadhaar.data) existing.aadhaar = aadhaar.data;
       if (photo.data) existing.photo = photo.data;
@@ -406,6 +491,7 @@ export function createPublicEnquiryRouter() {
       preferredSectionName: seatPref.preferredSectionName,
       preferredSeatId: seatPref.preferredSeatId,
       preferredSeatNo: seatPref.preferredSeatNo,
+      seatHoldUntil,
       aadhaar: aadhaar.data, photo: photo.data, preferredPlan,
       message, status: 'waiting', source: 'qr',
     });
@@ -448,20 +534,47 @@ export function createTenantEnquiryRouter() {
     res.json({ token, url: enquiryPublicUrl(token) });
   }));
 
-  r.get('/enquiries', wrap(async (req, res) => {
-    const status = STATUSES.includes(req.query.status) ? req.query.status : 'waiting';
-    const items = await Enquiry.find({ tenantId: req.tenantId, status }).sort({ createdAt: -1 }).limit(200).lean();
-    const waiting = await Enquiry.countDocuments({ tenantId: req.tenantId, status: 'waiting' });
-    res.json({ waitingCount: waiting, items: items.map(pub) });
+  const staffOrOwner = requireRole('client_admin', 'superadmin', 'staff');
+
+  r.get('/enquiries/seat-holds', wrap(async (req, res) => {
+    const now = new Date();
+    const items = await Enquiry.find({
+      tenantId: req.tenantId,
+      status: 'waiting',
+      seatHoldUntil: { $gt: now },
+      $or: [{ preferredSeatId: { $ne: '' } }, { preferredSeatNo: { $ne: '' } }],
+    }).sort({ createdAt: -1 }).limit(200).lean();
+    res.json({ items: items.map((d) => pub(d, now.getTime())) });
   }));
 
-  r.patch('/enquiries/:id', owner, wrap(async (req, res) => {
+  r.post('/enquiries/release-seat-hold', staffOrOwner, wrap(async (req, res) => {
+    const { enquiryId, seatNo, sectionId } = req.body || {};
+    if (enquiryId && mongoose.isValidObjectId(enquiryId)) {
+      const r1 = await Enquiry.updateOne(
+        { _id: enquiryId, tenantId: req.tenantId },
+        { $set: { seatHoldUntil: null } },
+      );
+      return res.json({ ok: true, released: r1.modifiedCount || 0 });
+    }
+    const released = await releaseEnquirySeatHolds(req.tenantId, [{ seatNo, sectionId }]);
+    res.json({ ok: true, released });
+  }));
+
+  r.get('/enquiries', wrap(async (req, res) => {
+    const status = STATUSES.includes(req.query.status) ? req.query.status : 'waiting';
+    const nowMs = Date.now();
+    const items = await Enquiry.find({ tenantId: req.tenantId, status }).sort({ createdAt: -1 }).limit(200).lean();
+    const waiting = await Enquiry.countDocuments({ tenantId: req.tenantId, status: 'waiting' });
+    res.json({ waitingCount: waiting, items: items.map((d) => pub(d, nowMs)) });
+  }));
+
+  r.patch('/enquiries/:id', staffOrOwner, wrap(async (req, res) => {
     const status = req.body?.status;
     if (!['admitted', 'removed'].includes(status)) return res.status(400).json({ error: 'Status must be admitted or removed' });
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Enquiry not found' });
     const doc = await Enquiry.findOneAndUpdate(
       { _id: req.params.id, tenantId: req.tenantId },
-      { $set: { status } },
+      { $set: { status, seatHoldUntil: null } },
       { new: true },
     ).lean();
     if (!doc) return res.status(404).json({ error: 'Enquiry not found' });

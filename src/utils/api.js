@@ -378,6 +378,8 @@ export const api = {
   regenerateEnquiryLink: () => apiRequest('/enquiries/link/regenerate', { method: 'POST', body: {} }),
   saveEnquiryPoster: (poster) => apiRequest('/enquiries/poster', { method: 'PUT', body: poster }),
   updateEnquiry: (id, status) => apiRequest(`/enquiries/${encodeURIComponent(id)}`, { method: 'PATCH', body: { status } }),
+  enquirySeatHolds: () => apiRequest('/enquiries/seat-holds'),
+  releaseEnquirySeatHold: (payload) => apiRequest('/enquiries/release-seat-hold', { method: 'POST', body: payload }),
 };
 
 /**

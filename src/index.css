@@ -445,6 +445,8 @@ body {
 .seat-expiring { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
 .seat-expired { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
 .seat-maintenance { background: #d97706; border-color: #b45309; color: #ffffff; }
+.seat-enquiry-held { background: #7c3aed; border-color: #6d28d9; color: #ffffff; }
+.seat-enquiry-hold-ring { box-shadow: inset 0 0 0 2px #7c3aed; border-color: #7c3aed !important; }
 .seat-unavailable { background: #64748b; border-color: #475569; color: #ffffff; opacity: 1; }
 .seat-paid { background: #16a34a; border-color: #15803d; color: #ffffff; }
 .seat-unpaid { background: #dc2626; border-color: #b91c1c; color: #ffffff; }

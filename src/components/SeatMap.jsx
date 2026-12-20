@@ -13,6 +13,8 @@ import { useStudentPhoto } from '../utils/useStudentPhoto';
 import toast from 'react-hot-toast';
 import { deskGrowthMessage, countPlanDesks } from '../utils/planLimitCopy';
 import { holdsDesk } from '../utils/subscriptionLifecycle.js';
+import { api } from '../utils/api';
+import { findActiveSeatHold, formatHoldRemaining, formatIndianMobile } from '../utils/enquiry';
 import { todayIST } from '../utils/dateUtils';
 
 // Seat numbers must be compared exactly. Trimming protects against legacy
@@ -133,6 +135,22 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
     }
   }, [applicableShifts, selectedShiftId, shifts]);
   const [selectedDesk, setSelectedDesk] = useState(null);
+  const [enquirySeatHolds, setEnquirySeatHolds] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadHolds = () => {
+      api.enquirySeatHolds()
+        .then((res) => { if (!cancelled) setEnquirySeatHolds(res?.items || []); })
+        .catch(() => {});
+    };
+    loadHolds();
+    window.addEventListener('libos:enquiries-changed', loadHolds);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('libos:enquiries-changed', loadHolds);
+    };
+  }, []);
 
   // Bulk Selection State
   const [selectionModeSectionId, setSelectionModeSectionId] = useState(null);
@@ -749,6 +767,9 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
                             <LegendSwatch color={SEAT_COLORS.occupancy.male} label="Male" />
                             <LegendSwatch color={SEAT_COLORS.occupancy.female} label="Female" />
                             <LegendSwatch color={SEAT_COLORS.occupancy.maintenance} label={`Maintenance (${maintenanceCount})`} />
+                            {sectionSeats.some(s => !s.isMaintenance && !(occupancyMap.get(getSeatKey(s)) || []).length && findActiveSeatHold(enquirySeatHolds, { seatNo: s.name, seatId: s.id, sectionId: section.id })) && (
+                              <LegendSwatch color="#f5f3ff" border="2px solid #7c3aed" label="Enquiry Hold" />
+                            )}
                           </>
                         )}
 
@@ -886,6 +907,10 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
                         const isOccupied = occupants.length > 0;
                         const isDuplicate = hasOverlappingOccupants(occupants, shifts);
                         const isSelected = selectedSeatIds.includes(seat.id);
+                        const seatHold = (!isOccupied && !seat.isMaintenance)
+                          ? findActiveSeatHold(enquirySeatHolds, { seatNo: seat.name, seatId: seat.id, sectionId: section.id })
+                          : null;
+                        const seatHoldInfo = seatHold ? formatHoldRemaining(seatHold.seatHoldUntil) : null;
 
                         const paymentState = deskPaymentState(occupants);
                         let statusClass = mapView === 'payment'
@@ -897,6 +922,10 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
                             gender: occupant?.gender,
                           });
 
+                        if (seatHold && mapView !== 'payment') {
+                          statusClass += ' seat-enquiry-hold-ring';
+                        }
+
                         // Selected state: bold highlighted border (no solid blue fill)
                         if (isSelected) {
                           statusClass += ' seat-selected-outline';
@@ -906,6 +935,7 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
                           <motion.div
                             key={seat.id}
                             className={`seat-3d ${statusClass}`}
+                            title={seatHold ? `Enquiry Hold · ${seatHold.name} (${seatHoldInfo?.label || 'held'})` : undefined}
                             tabIndex={0}
                             initial={{ opacity: 0, scale: 0.9 }}
                             animate={{ opacity: 1, scale: 1 }}
@@ -915,13 +945,36 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
                               if (selectionModeSectionId === section.id) {
                                 handleToggleSeatSelection(seat.id);
                               } else {
-                                setSelectedDesk({ seat, occupant, occupants, isDuplicate });
+                                setSelectedDesk({ seat, occupant, occupants, isDuplicate, seatHold });
                               }
                             }}
                           >
                             <div className="seat-surface">
                               <span className="seat-number">{seat.name}</span>
                             </div>
+                            {seatHold && mapView !== 'payment' && (
+                              <div
+                                data-testid={`seat-enquiry-hold-badge-${seat.name}`}
+                                title={`Enquiry Hold · ${seatHold.name} (${seatHoldInfo?.label || 'held'})`}
+                                style={{
+                                  position: 'absolute',
+                                  top: '-6px',
+                                  right: '-6px',
+                                  padding: '1px 5px',
+                                  borderRadius: '999px',
+                                  background: '#7c3aed',
+                                  color: '#ffffff',
+                                  fontSize: '9px',
+                                  fontWeight: 700,
+                                  lineHeight: '14px',
+                                  letterSpacing: '0.02em',
+                                  zIndex: 10,
+                                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.25)',
+                                }}
+                              >
+                                HOLD
+                              </div>
+                            )}
                             <div className="seat-front"></div>
                             <div className="seat-right"></div>
                             <div className="seat-shadow"></div>
@@ -1087,6 +1140,24 @@ export const SeatMap = ({ onSelectStudent, onRelocateStudent, onOpenNewStudent }
                     <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginTop: '4px' }}>
                       This desk is currently unoccupied for the selected shift.
                     </p>
+                    {selectedDesk.seatHold && (
+                      <div
+                        data-testid="seatmap-desk-enquiry-hold"
+                        style={{
+                          marginTop: '12px',
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          background: '#f5f3ff',
+                          border: '1px solid #ddd6fe',
+                          color: '#5b21b6',
+                          fontSize: '12px',
+                          textAlign: 'left',
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        <strong>Enquiry Hold:</strong> Demanded by <strong>{selectedDesk.seatHold.name}</strong> ({formatIndianMobile(selectedDesk.seatHold.mobile)}) · {formatHoldRemaining(selectedDesk.seatHold.seatHoldUntil).label}.
+                      </div>
+                    )}
                     {onOpenNewStudent && (
                       <button className="btn btn-primary" style={{ marginTop: '16px' }} onClick={() => {
                         setSelectedDesk(null);

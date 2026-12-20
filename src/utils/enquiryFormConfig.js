@@ -1,5 +1,32 @@
 /** Enquiry form configuration. Defaults match the original public form. */
 
+export const DEFAULT_SEAT_HOLD_MINUTES = 2880; // 48:00 hours
+export const MAX_SEAT_HOLD_MINUTES = 10080; // 168:00 hours (7 days)
+
+export function normalizeSeatHoldMinutes(value) {
+  if (value === undefined || value === null || value === '') return DEFAULT_SEAT_HOLD_MINUTES;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return DEFAULT_SEAT_HOLD_MINUTES;
+  return Math.max(0, Math.min(MAX_SEAT_HOLD_MINUTES, n));
+}
+
+export function formatHoldDuration(minutes) {
+  const safe = normalizeSeatHoldMinutes(minutes);
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatHoldDurationLabel(minutes) {
+  const safe = normalizeSeatHoldMinutes(minutes);
+  if (safe <= 0) return 'Off';
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+}
+
 export const DEFAULT_ENQUIRY_FORM = {
   fields: {
     name: { show: true, required: true },
@@ -13,6 +40,7 @@ export const DEFAULT_ENQUIRY_FORM = {
   documents: { show: true, required: false },
   plan: { show: true, required: false },
   showVacantSeats: false,
+  seatHoldMinutes: DEFAULT_SEAT_HOLD_MINUTES,
   branches: null,
   sections: null,
 };
@@ -68,6 +96,7 @@ export function normalizeEnquiryForm(raw) {
     documents: flag(src.documents, true, false),
     plan: flag(src.plan, true, false),
     showVacantSeats: Boolean(src.showVacantSeats ?? src.showSeatAvailability),
+    seatHoldMinutes: normalizeSeatHoldMinutes(src.seatHoldMinutes),
     branches: optionList(src.branches),
     sections: optionList(src.sections),
   };
@@ -112,6 +141,7 @@ export function resolveEnquiryForm(settings, catalogue = {}) {
     documents: cfg.documents,
     plan: cfg.plan,
     showVacantSeats: cfg.showVacantSeats,
+    seatHoldMinutes: cfg.seatHoldMinutes,
     branches,
     sections,
   };
@@ -123,6 +153,7 @@ export function publicEnquiryFormPayload(resolved) {
     documents: resolved.documents,
     plan: resolved.plan,
     showVacantSeats: Boolean(resolved.showVacantSeats),
+    seatHoldMinutes: resolved.showVacantSeats ? normalizeSeatHoldMinutes(resolved.seatHoldMinutes) : 0,
   };
 }
 

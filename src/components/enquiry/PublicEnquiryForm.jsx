@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { API_BASE } from '../../utils/api';
 import { indianMobileError } from '../../utils/enquiry';
 import { branchSectionState, genderError } from '../../utils/enquiryForm';
-import { normalizeEnquiryForm, planChoiceOptions } from '../../utils/enquiryFormConfig';
+import { formatHoldDuration, formatHoldDurationLabel, normalizeEnquiryForm, planChoiceOptions } from '../../utils/enquiryFormConfig';
 import { SEAT_COLORS } from '../../utils/seatMapViews';
 
 // Same colour classes as the main Seat Map occupancy view.
@@ -11,6 +11,7 @@ const ENQUIRY_SEAT_TONE_CLASS = {
   male: 'seat-occupied-male',
   female: 'seat-occupied-female',
   maintenance: 'seat-maintenance',
+  held: 'seat-enquiry-held',
   blocked: 'seat-disabled',
 };
 function seatTone(seat) {
@@ -350,7 +351,7 @@ export function PublicEnquiryForm({ token }) {
                     )}
                   </div>
                   <p style={{ margin: '0 0 10px', fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
-                    Choose a section first to view its vacant seats.
+                    Choose a section first to view its vacant seats.{formCfg.seatHoldMinutes > 0 ? ` Selected seats are held for ${formatHoldDurationLabel(formCfg.seatHoldMinutes)} (${formatHoldDuration(formCfg.seatHoldMinutes)}).` : ''}
                   </p>
                   <div data-testid="enquiry-seat-section-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: selectedSeatSection ? 12 : 10 }}>
                     {availableSeatSections.map((sec) => {
@@ -389,6 +390,7 @@ export function PublicEnquiryForm({ token }) {
                           { tone: 'vacant', label: 'Vacant', color: SEAT_COLORS.occupancy.vacant, border: '1px solid #cbd5e1' },
                           { tone: 'male', label: 'Occupied (Male)', color: SEAT_COLORS.occupancy.male },
                           { tone: 'female', label: 'Occupied (Female)', color: SEAT_COLORS.occupancy.female },
+                          { tone: 'held', label: 'Held (Enquiry)', color: SEAT_COLORS.occupancy.held },
                           { tone: 'maintenance', label: 'Maintenance', color: SEAT_COLORS.occupancy.maintenance },
                         ].filter(item => item.tone === 'vacant' || selectedSeatSection.seats.some(seat => seatTone(seat) === item.tone)).map(item => (
                           <div key={item.tone} className="seat-legend-item">

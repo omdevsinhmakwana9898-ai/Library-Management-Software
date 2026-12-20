@@ -41,7 +41,9 @@ import { throttleHit, clearThrottle } from './throttle.js';
 import { normalizeEmail, normalizeMobile, EMAIL_RE, maskEmail } from './identity.js';
 import { createSubscriptionRouter } from './subscription.js';
 import { requireActiveSubscription, requireFeature, refreshSubscriptionStatus, accessFor, toClientAccess } from './subscriptionAccess.js';
-import { createPublicEnquiryRouter, createTenantEnquiryRouter } from './enquiry.js';
+import { createPublicEnquiryRouter, createTenantEnquiryRouter, releaseEnquirySeatHolds } from './enquiry.js';
+import { holdsDesk } from '../../src/utils/subscriptionLifecycle.js';
+const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 import { createPublicDemoRequestRouter, createDemoRequestAdminRouter } from './demoRequests.js';
 import { createPlanAdminRouter, createPublicPlanRouter, SoftwarePlan, checkBranchLimit, checkStaffLimit, checkDeskLimit, countCurrentDesks, countDesksInList } from './plans.js';
 import { createPaymentsAdminRouter } from './paymentsAdmin.js';
@@ -740,7 +742,10 @@ async function createOne(req, res) {
   }
   if (req.params.col === 'branches') { const n = await req.Model.countDocuments({ tenantId: req.tenantId }); await checkBranchLimit(req.tenantId, n + 1, n); }
   const d = await req.Model.create({ ...body, _key, tenantId: req.tenantId, libraryId: req.tenantId });
-  if (req.params.col === 'students') await recordStudentDiff(req.tenantId, new Map(), [{ ...body, id: _key }], req.user.email);
+  if (req.params.col === 'students') {
+    await recordStudentDiff(req.tenantId, new Map(), [{ ...body, id: _key }], req.user.email);
+    if (holdsDesk(body, null, todayIST())) await releaseEnquirySeatHolds(req.tenantId, [{ seatNo: body.seatNo, sectionId: body.sectionId }]);
+  }
   if (req.params.col === 'payments') await sendReceiptsAfterSave(req.tenantId, [{ ...body, _key }]);
   res.status(201).json(clean(d));
 }
@@ -799,6 +804,9 @@ tenant.put('/:col/:key', colParam, wrap(async (req, res) => {
     }
   }
   const d = await req.Model.findOneAndUpdate({ tenantId: req.tenantId, _key: req.params.key }, { $set: patch }, { new: true, lean: true });
+  if (d && req.params.col === 'students' && holdsDesk(d, null, todayIST())) {
+    await releaseEnquirySeatHolds(req.tenantId, [{ seatNo: d.seatNo, sectionId: d.sectionId }]);
+  }
   d ? res.json(clean(d)) : res.status(404).json({ error: 'Not found' });
 }));
 
@@ -954,7 +962,15 @@ async function replaceCollection(req, res) {
   const del = missingMayDelete
     ? await req.Model.deleteMany({ tenantId: req.tenantId, _key: { $nin: [...seen] } })
     : (explicitDeletes.size ? await req.Model.deleteMany({ tenantId: req.tenantId, _key: { $in: [...explicitDeletes] } }) : { deletedCount: 0 });
-  if (req.studentDiff) await recordStudentDiff(req.tenantId, req.studentDiff.previous, req.studentDiff.incoming, req.user.email);
+  if (req.studentDiff) {
+    await recordStudentDiff(req.tenantId, req.studentDiff.previous, req.studentDiff.incoming, req.user.email);
+    const assigned = (req.studentDiff.incoming || []).filter((st) => {
+      if (!st || !holdsDesk(st, null, todayIST())) return false;
+      const prev = req.studentDiff.previous?.get(String(keyOf(col, st)));
+      return !prev || String(prev.seatNo || '') !== String(st.seatNo || '') || String(prev.sectionId || '') !== String(st.sectionId || '');
+    });
+    if (assigned.length) await releaseEnquirySeatHolds(req.tenantId, assigned.map((st) => ({ seatNo: st.seatNo, sectionId: st.sectionId })));
+  }
   if (newPayments?.length) await sendReceiptsAfterSave(req.tenantId, newPayments);
   if (req.studentDiff) {
     const added = [...new Set(req.studentDiff.incoming.map(b => keyOf(col, b)))].filter(k => !req.studentDiff.previous.has(String(k)));
