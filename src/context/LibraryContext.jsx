@@ -4,6 +4,7 @@ import { isSubscriptionLockError } from '../utils/subscriptionLock';
 import { rebaseList } from '../utils/syncRebase.js';
 import { api, createSyncQueue, LOCKED_CONFIG_COLLECTIONS, SYNCED_COLLECTIONS } from '../utils/api';
 import { getDefaultPermissionsForRole, syncLegacyPermissions, staffAllows, sanitizeStaffPermissions, staffLockedBranchId, staffAllowedBranchIds } from '../utils/staffPermissions';
+import { normalizeRefundMethod } from '../utils/cancelAdmission.js';
 import { isShiftInPlan, resolveCanonicalShift, getCanonicalShifts, normalizeShiftName, shiftsOverlap } from '../utils/shiftUtils';
 import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
 import { getPlanSeatTypeIds, planMatchesSeatType } from '../utils/planSeatTypes';
@@ -2453,12 +2454,13 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
 
   // Central Staff & Action Authorization Checker
   const hasPermission = (moduleName, actionName = 'view', staff = currentStaff) => {
-    if (!staff) return false;
+    // Library owner session (not signed in as a staff member) with no staff record keeps full access.
+    if (!staff) return !lockedStaffId;
     if (staff.status === 'Inactive') return false;
     return staffAllows(staff.permissions, staff.role, moduleName, actionName);
   };
 
-  const cancelAdmission = (studentId, reason, refundAmount = 0) => {
+  const cancelAdmission = (studentId, reason, refundAmount = 0, refundMethod = 'Cash') => {
     if (!hasPermission('admissions', 'delete')) {
       toast.error('Permission denied: You do not have permission to cancel admissions.');
       return false;
@@ -2482,7 +2484,9 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         discount: 0,
         fine: 0,
         netTotal: -Math.abs(refundAmount),
-        method: "Refund",
+        method: normalizeRefundMethod(refundMethod),
+        type: "Refund",
+        isRefund: true,
         date: todayStr,
         ...feeCollector(),
       };

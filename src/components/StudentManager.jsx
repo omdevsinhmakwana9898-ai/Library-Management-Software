@@ -18,6 +18,7 @@ import { ShiftManagerModal } from './Modals/ShiftManagerModal';
 import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { BulkStudentModal } from './Modals/BulkStudentModal';
 import { EditStudentModal } from './Modals/EditStudentModal';
+import { CancelAdmissionModal } from './Modals/CancelAdmissionModal';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
@@ -1080,29 +1081,44 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
 
   const handleBulkRemove = (ids) => {
     if (ids.length === 0) return;
-    const reason = window.prompt(`Enter reason for cancelling ${ids.length} admissions:`);
-    if (!reason) return;
-    
-    let refundAmt = 0;
-    if (currentStaff?.permissions?.canProcessRefunds) {
-      const amtStr = window.prompt("Enter refund amount per student (if any) or 0:", "0");
-      if (amtStr !== null) refundAmt = parseFloat(amtStr) || 0;
-    }
-    
-    if (window.confirm(`Are you sure you want to cancel admission for ${ids.length} students? Refund Amount per student: ₹${refundAmt}`)) {
+    setCancelTarget({ bulk: true, ids: [...ids] });
+  };
+
+  const canCancelAdmission = hasPermission('admissions', 'delete');
+  const canProcessRefunds = hasPermission('payments', 'approve') || hasPermission('payments', 'delete');
+  const [cancelTarget, setCancelTarget] = useState(null);
+
+  const handleCancelConfirm = ({ reason, refundAmount, refundMethod }) => {
+    if (!cancelTarget) return;
+    if (cancelTarget.bulk) {
+      const ids = cancelTarget.ids || [];
       let count = 0;
       ids.forEach(id => {
-        if(cancelAdmission(id, reason, refundAmt)) count++;
+        if (cancelAdmission(id, reason, refundAmount, refundMethod)) count++;
       });
-      toast.success(`Successfully cancelled ${count} admissions.`);
+      if (count === 0) {
+        toast.error('Could not cancel the selected admissions.');
+        return;
+      }
+      if (count < ids.length) toast.error(`${ids.length - count} admission(s) could not be cancelled.`);
+      toast.success(`Successfully cancelled ${count} admission${count === 1 ? '' : 's'}.`);
       setSelectedIds([]);
       setIsSelectionMode(false);
+      setCancelTarget(null);
+      return;
     }
+    const student = cancelTarget.student;
+    if (!student) return;
+    const ok = cancelAdmission(student.id, reason, refundAmount, refundMethod);
+    if (!ok) return; // permission denied or missing student: keep the modal open, no success toast
+    setCancelTarget(null);
+    setSelectedStudent(null);
+    toast.success(`Admission cancelled for ${student.name}.`);
   };
 
   const canCreateAdmission = hasPermission('admissions', 'create') || hasPermission('students', 'create');
   const canViewStudents = hasPermission('students', 'view');
-  const canManageStudents = hasPermission('students', 'edit') || hasPermission('renewals', 'create') || Boolean(currentStaff?.permissions?.canCancelAdmission);
+  const canManageStudents = hasPermission('students', 'edit') || hasPermission('renewals', 'create') || canCancelAdmission;
 
   return (
     <ErrorBoundary componentName="Student Records">
@@ -1258,7 +1274,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
               <MessageCircle size={14} /> Send WhatsApp
             </button>
             
-            {currentStaff?.permissions?.canCancelAdmission && (
+            {canCancelAdmission && (
               <button 
                 className="btn btn-secondary" 
                 disabled={selectedIds.length === 0} 
@@ -1536,25 +1552,12 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                 }}><Clock size={14} /> Extend Due Date</button>
                 <button className="btn btn-secondary" onClick={() => setIsEditStudentModalOpen(true)}><Edit size={14} /> Edit Student Details</button>
                 <div style={{ flex: 1 }}></div>
-                {currentStaff?.permissions?.canCancelAdmission && (
+                {canCancelAdmission && (
                   <button 
                     className="btn btn-secondary" 
+                    data-testid="cancel-admission-btn"
                     style={{ color: '#ef4444', borderColor: '#fee2e2', background: '#fef2f2' }}
-                    onClick={() => {
-                      const reason = window.prompt("Reason for cancellation:");
-                      if (!reason) return;
-                      let refundAmt = 0;
-                      if (currentStaff?.permissions?.canProcessRefunds) {
-                        const amtStr = window.prompt("Enter refund amount (if any) or 0:", "0");
-                        if (amtStr !== null) refundAmt = parseFloat(amtStr) || 0;
-                      }
-                      
-                      if (window.confirm(`Are you sure you want to cancel admission for ${selectedStudent.name}? Refund Amount: ₹${refundAmt}`)) {
-                        cancelAdmission(selectedStudent.id, reason, refundAmt);
-                        setSelectedStudent(null);
-                        toast.success(`Admission cancelled for ${selectedStudent.name}.`);
-                      }
-                    }}
+                    onClick={() => setCancelTarget({ bulk: false, student: selectedStudent })}
                   >
                     <Trash2 size={14} /> Cancel Admission
                   </button>
@@ -1608,7 +1611,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                                 {record.voided && (
                                   <span data-testid="voided-badge" style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', color: '#b91c1c' }}>Voided</span>
                                 )}
-                                {!record.voided && currentStaff?.permissions?.canCancelAdmission && (
+                                {!record.voided && canCancelAdmission && (
                                   <button
                                     className="btn btn-secondary"
                                     style={{ padding: '4px 8px', fontSize: '12px', color: '#ef4444', borderColor: '#fee2e2', background: '#fef2f2' }}
@@ -2661,6 +2664,18 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
         isOpen={isBulkModalOpen}
         onClose={() => setIsBulkModalOpen(false)}
       />
+      <AnimatePresence>
+        {cancelTarget && (
+          <CancelAdmissionModal
+            isOpen={Boolean(cancelTarget)}
+            students={cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]}
+            canRefund={canProcessRefunds}
+            onClose={() => setCancelTarget(null)}
+            onConfirm={handleCancelConfirm}
+          />
+        )}
+      </AnimatePresence>
+
       <EditStudentModal
         isOpen={isEditStudentModalOpen}
         onClose={() => setIsEditStudentModalOpen(false)}

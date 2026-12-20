@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  canCancelAdmissionFor,
+  canProcessRefundFor,
+  composeCancelReason,
+  validateCancelAdmissionForm,
+  buildCancelRefundPayment,
+  normalizeRefundMethod,
+} from '../src/utils/cancelAdmission.js';
+import { getDefaultPermissionsForRole, createEmptyPermissions } from '../src/utils/staffPermissions.js';
+import { paymentKind } from '../src/utils/reportBuilder.js';
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+
+test('owner without a staff record can cancel admissions and refund', () => {
+  assert.equal(canCancelAdmissionFor(null, null), true);
+  assert.equal(canProcessRefundFor(undefined, null), true);
+});
+
+test('staff login without a resolved staff record is denied', () => {
+  assert.equal(canCancelAdmissionFor(null, 'st9'), false);
+  assert.equal(canProcessRefundFor(null, 'st9'), false);
+});
+
+test('owner Admin staff record always allowed, even without legacy flags', () => {
+  const admin = { id: 'st1', role: 'Admin', status: 'Active', permissions: {} };
+  assert.equal(canCancelAdmissionFor(admin), true);
+  assert.equal(canProcessRefundFor(admin), true);
+});
+
+test('manager follows Admissions -> Delete and Payments -> Approve/Delete', () => {
+  const perms = createEmptyPermissions();
+  const manager = { id: 'm1', role: 'Manager', status: 'Active', permissions: perms };
+  assert.equal(canCancelAdmissionFor(manager), false);
+  assert.equal(canProcessRefundFor(manager), false);
+  perms.admissions.delete = true;
+  assert.equal(canCancelAdmissionFor(manager), true);
+  assert.equal(canProcessRefundFor(manager), false);
+  perms.payments.delete = true;
+  assert.equal(canProcessRefundFor(manager), true);
+  const defaults = { id: 'm2', role: 'Manager', status: 'Active', permissions: getDefaultPermissionsForRole('Manager') };
+  assert.equal(canCancelAdmissionFor(defaults), false);
+  assert.equal(canProcessRefundFor(defaults), true);
+});
+
+test('legacy canCancelAdmission flag still works; inactive staff denied', () => {
+  assert.equal(canCancelAdmissionFor({ role: 'Librarian', permissions: { canCancelAdmission: true } }), true);
+  assert.equal(canCancelAdmissionFor({ role: 'Admin', status: 'Inactive' }), false);
+});
+
+test('StudentManager uses granular permissions instead of legacy flags', () => {
+  const sm = read('../src/components/StudentManager.jsx');
+  assert.doesNotMatch(sm, /currentStaff\?\.permissions\?\.canCancelAdmission/);
+  assert.doesNotMatch(sm, /currentStaff\?\.permissions\?\.canProcessRefunds/);
+  assert.match(sm, /hasPermission\('admissions', 'delete'\)/);
+  assert.match(sm, /hasPermission\('payments', 'approve'\) \|\| hasPermission\('payments', 'delete'\)/);
+  assert.doesNotMatch(sm, /Reason for cancellation:/);
+  assert.doesNotMatch(sm, /Enter reason for cancelling/);
+  assert.match(sm, /const ok = cancelAdmission\(student\.id, reason, refundAmount, refundMethod\);\s*if \(!ok\) return;/);
+  assert.match(sm, /<CancelAdmissionModal/);
+});
+
+test('LibraryContext grants owner session without staff record and records refund mode', () => {
+  const ctx = read('../src/context/LibraryContext.jsx');
+  assert.match(ctx, /if \(!staff\) return !lockedStaffId;/);
+  assert.match(ctx, /cancelAdmission = \(studentId, reason, refundAmount = 0, refundMethod = 'Cash'\)/);
+  assert.match(ctx, /method: normalizeRefundMethod\(refundMethod\)/);
+});
+
+test('cancel admission modal has reason chips, refund amount, payment modes and actions', () => {
+  const m = read('../src/components/Modals/CancelAdmissionModal.jsx');
+  const u = read('../src/utils/cancelAdmission.js');
+  for (const chip of ['Left library', 'Wrong admission', 'Fee issue', 'Seat issue', 'Other']) assert.ok(u.includes(chip), chip);
+  assert.match(m, /CANCEL_REASON_CHIPS\.map/);
+  assert.match(m, /cancel-refund-amount/);
+  assert.match(m, /cancel-refund-modes/);
+  assert.match(m, /Go Back/);
+  assert.match(m, /Confirm Cancel Admission/);
+  assert.match(m, /\{canRefund && \(/);
+});
+
+test('reason composition and validation', () => {
+  assert.equal(composeCancelReason('Left library', ''), 'Left library');
+  assert.equal(composeCancelReason('Fee issue', '  unpaid  '), 'Fee issue: unpaid');
+  assert.equal(composeCancelReason('Other', 'Moved city'), 'Moved city');
+  const missing = validateCancelAdmissionForm({ chip: '', text: '', refundAmount: '0', canRefund: true });
+  assert.equal(missing.ok, false);
+  assert.ok(missing.errors.reason);
+  const otherEmpty = validateCancelAdmissionForm({ chip: 'Other', text: ' ', canRefund: true });
+  assert.equal(otherEmpty.ok, false);
+  const neg = validateCancelAdmissionForm({ chip: 'Seat issue', refundAmount: '-5', canRefund: true });
+  assert.equal(neg.ok, false);
+  assert.ok(neg.errors.refundAmount);
+  const ok = validateCancelAdmissionForm({ chip: 'Left library', refundAmount: '300', refundMethod: 'UPI', canRefund: true });
+  assert.deepEqual([ok.ok, ok.reason, ok.refundAmount, ok.refundMethod], [true, 'Left library', 300, 'UPI']);
+  const noRefundPerm = validateCancelAdmissionForm({ chip: 'Left library', refundAmount: '300', refundMethod: 'UPI', canRefund: false });
+  assert.equal(noRefundPerm.refundAmount, 0);
+});
+
+test('refund payment records the chosen mode and stays a Refund in reports', () => {
+  const row = buildCancelRefundPayment({ id: 'S1', name: 'Aarav', branchId: 'b1' }, 250, 'UPI', { receiptNo: 'REF-1', date: '2026-12-20' });
+  assert.equal(row.method, 'UPI');
+  assert.equal(row.amount, -250);
+  assert.equal(row.netTotal, -250);
+  assert.equal(row.type, 'Refund');
+  assert.equal(row.isRefund, true);
+  assert.equal(row.planName, 'Admission Cancellation Refund');
+  assert.equal(paymentKind(row), 'Refund');
+  assert.equal(normalizeRefundMethod('Bitcoin'), 'Cash');
+  assert.equal(buildCancelRefundPayment({ id: 'S1' }, 10).method, 'Cash');
+});
