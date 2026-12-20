@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { X, ArrowRight, ShieldCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { NumericInput } from '../NumericInput';
 import {
@@ -7,6 +7,7 @@ import {
   suggestCorrectedExpiry,
   diffEntryCorrection,
   formatInr,
+  correctedReceiptAutoSendState,
 } from '../../utils/entryCorrection';
 import { anchorDayFromStudent } from '../../utils/dateUtils';
 import { cycleConfig } from '../../utils/billingCycle';
@@ -32,6 +33,8 @@ const CorrectEntryModal = ({
   plans = [],
   settings = {},
   onSave,
+  whatsappState = null,
+  studentPhone,
 }) => {
   const initialPlanId = record?.planId || student?.planId || plans[0]?.id || '';
   const initialPlan = plans.find((p) => p.id === initialPlanId) || null;
@@ -64,6 +67,8 @@ const CorrectEntryModal = ({
   const [customNote, setCustomNote] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const waSend = correctedReceiptAutoSendState({ wa: whatsappState, studentPhone: studentPhone ?? student?.phone });
+  const [autoSendWa, setAutoSendWa] = useState(waSend.defaultChecked);
 
   useEffect(() => {
     if (!isOpen || !record) return;
@@ -90,7 +95,8 @@ const CorrectEntryModal = ({
     setCustomNote('');
     setError('');
     setSaving(false);
-  }, [isOpen, record, student, existingPayment, plans]);
+    setAutoSendWa(waSend.defaultChecked);
+  }, [isOpen, record, student, existingPayment, plans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedPlan = useMemo(
     () => plans.find((p) => p.id === planId) || null,
@@ -171,6 +177,11 @@ const CorrectEntryModal = ({
     [record, planName, durationMonths, startDate, expiryDate, amountPaid, discount, fine, paymentMethod, existingPayment]
   );
 
+  const autoSendTouchedRef = useRef(false);
+  useEffect(() => {
+    if (isOpen && !autoSendTouchedRef.current) setAutoSendWa(waSend.defaultChecked);
+  }, [isOpen, waSend.defaultChecked]);
+
   const resolvedReason = useMemo(() => {
     const note = customNote.trim();
     if (selectedChip === 'Other') return note;
@@ -202,6 +213,7 @@ const CorrectEntryModal = ({
     setSaving(true);
     try {
       const res = await onSave({
+        autoSendWhatsapp: Boolean(autoSendWa && waSend.canSend),
         planId,
         planName,
         durationMonths,
@@ -291,7 +303,7 @@ const CorrectEntryModal = ({
 
         {/* Body */}
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-          <div style={{ padding: '14px 16px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ padding: '14px 16px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px', flex: '1 1 auto', minHeight: 0 }}>
             {/* Seat safety callout */}
             <div
               style={{
@@ -602,6 +614,42 @@ const CorrectEntryModal = ({
               >
                 <AlertCircle size={14} style={{ flexShrink: 0 }} />
                 <span>{error}</span>
+              </div>
+            )}
+          </div>
+
+          {/* WhatsApp auto-send toggle */}
+          <div
+            data-testid="correct-entry-whatsapp-row"
+            style={{ flexShrink: 0, padding: '10px 16px', borderTop: '1px solid #e2e8f0', background: '#ffffff' }}
+          >
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+                fontSize: '12px',
+                fontWeight: 600,
+                color: waSend.canSend ? '#0f172a' : '#94a3b8',
+                cursor: waSend.canSend ? 'pointer' : 'not-allowed',
+              }}
+            >
+              <input
+                type="checkbox"
+                data-testid="correct-entry-whatsapp-toggle"
+                checked={Boolean(autoSendWa && waSend.canSend)}
+                disabled={!waSend.canSend || saving}
+                onChange={(e) => { autoSendTouchedRef.current = true; setAutoSendWa(e.target.checked); }}
+                style={{ marginTop: '2px', flexShrink: 0 }}
+              />
+              <span style={{ minWidth: 0 }}>Auto-send updated receipt PDF on WhatsApp</span>
+            </label>
+            {waSend.note && (
+              <div
+                data-testid="correct-entry-whatsapp-note"
+                style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', paddingLeft: '22px', lineHeight: 1.4 }}
+              >
+                {waSend.note}
               </div>
             )}
           </div>

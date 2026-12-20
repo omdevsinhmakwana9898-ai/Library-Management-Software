@@ -283,3 +283,72 @@ test('diffEntryCorrection detects no changes when values match', () => {
     []
   );
 });
+
+import {
+  correctedReceiptAutoSendState,
+  receiptTypeForCorrectedEntry,
+  sendCorrectedReceiptPdf,
+  correctedReceiptToast,
+} from '../src/utils/entryCorrection.js';
+
+test('auto-send checkbox: default ON only when WhatsApp connected and student has a phone', () => {
+  const connected = { state: 'connected', checked: true, allowed: true };
+  assert.deepEqual(correctedReceiptAutoSendState({ wa: connected, studentPhone: '9825012345' }), { canSend: true, defaultChecked: true, note: '' });
+
+  const noPhone = correctedReceiptAutoSendState({ wa: connected, studentPhone: '' });
+  assert.equal(noPhone.defaultChecked, false);
+  assert.equal(noPhone.canSend, false);
+  assert.equal(noPhone.note, 'Student has no phone number.');
+
+  const off = correctedReceiptAutoSendState({ wa: { state: 'disconnected', checked: true, allowed: true }, studentPhone: '9825012345' });
+  assert.equal(off.defaultChecked, false);
+  assert.match(off.note, /WhatsApp disconnected — corrected receipt will be saved/);
+});
+
+test('receipt type matches manual Send Receipt rule; corrected first admission stays admission_receipt', () => {
+  const admissionOnly = { paymentHistory: [
+    { receiptNo: 'REC-2', correctedFromReceiptNo: 'REC-1', planName: 'Full Day Plan' },
+    { receiptNo: 'REC-1', voided: true, status: 'Voided (Corrected)', planName: 'Full Day Plan' },
+  ] };
+  assert.equal(receiptTypeForCorrectedEntry(admissionOnly, 'REC-2', 'REC-1'), 'admission_receipt');
+
+  const withRenewal = { paymentHistory: [
+    { receiptNo: 'REC-3', correctedFromReceiptNo: 'REC-2', planName: 'Full Day Plan' },
+    { receiptNo: 'REC-2', voided: true, status: 'Voided (Corrected)', planName: 'Full Day Plan' },
+    { receiptNo: 'REC-1', planName: 'Full Day Plan' },
+  ] };
+  assert.equal(receiptTypeForCorrectedEntry(withRenewal, 'REC-3', 'REC-2'), 'renewal_receipt');
+});
+
+test('send waits for sync first, retries once on not-found, never throws', async () => {
+  const order = [];
+  let calls = 0;
+  const out = await sendCorrectedReceiptPdf({
+    receiptNo: 'REC-2',
+    receiptType: 'admission_receipt',
+    waitForSync: async () => { order.push('sync'); },
+    send: async (no, type) => {
+      order.push('send:' + type);
+      calls += 1;
+      if (calls === 1) { const e = new Error('Receipt not found'); e.status = 404; throw e; }
+      return { status: 'sent' };
+    },
+    sleep: async () => {},
+  });
+  assert.equal(out.sent, true);
+  assert.deepEqual(order, ['sync', 'send:admission_receipt', 'sync', 'send:admission_receipt']);
+
+  const failed = await sendCorrectedReceiptPdf({
+    receiptNo: 'REC-2', receiptType: 'renewal_receipt',
+    send: async () => { throw new Error('WhatsApp offline'); },
+    sleep: async () => {},
+  });
+  assert.equal(failed.sent, false);
+  assert.equal(failed.reason, 'WhatsApp offline');
+});
+
+test('toast copy for sent / not sent / not attempted', () => {
+  assert.equal(correctedReceiptToast('REC-9', { sent: true }), 'Entry corrected! New receipt REC-9 saved & sent on WhatsApp.');
+  assert.equal(correctedReceiptToast('REC-9', { sent: false, reason: 'WhatsApp disconnected' }), 'Entry corrected! New receipt REC-9 saved (WhatsApp not sent: WhatsApp disconnected).');
+  assert.equal(correctedReceiptToast('REC-9', null), 'Entry corrected! New receipt REC-9 saved.');
+});

@@ -19,7 +19,7 @@ import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { BulkStudentModal } from './Modals/BulkStudentModal';
 import { EditStudentModal } from './Modals/EditStudentModal';
 import CorrectEntryModal from './Modals/CorrectEntryModal';
-import { canCorrectEntry, isLatestActiveRenewal, formatPreSubmitSummary } from '../utils/entryCorrection';
+import { canCorrectEntry, isLatestActiveRenewal, formatPreSubmitSummary, receiptTypeForCorrectedEntry, sendCorrectedReceiptPdf, correctedReceiptToast } from '../utils/entryCorrection';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
@@ -244,7 +244,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     renewSubscription, changeSeat, extendStudentDueDate, archiveStudent,
     cancelAdmission, cancelRenewalTransaction, correctAdmissionOrRenewalEntry, getValidDesksList, getAvailableEligibleSeats, 
     currentStaff, waitingList, removeFromWaitingList, updateWaitingListStatus, hasPermission, updateStudentDetails,
-    lockedStaffId, lockedBranchId, lockedBranchIds, getMatchingPlans, todayStr, readOnly: isReadOnly, updatePaymentProofs, canManagePaymentProofs, syncNow
+    lockedStaffId, lockedBranchId, lockedBranchIds, getMatchingPlans, todayStr, readOnly: isReadOnly, updatePaymentProofs, canManagePaymentProofs, syncNow, flushPendingSync
   } = useLibrary();
   const { user, subscriptionAccess } = useAuth() || {};
   const enquiryWaiting = useWaitingEnquiryCount(isLibraryLocked(subscriptionAccess, user));
@@ -2593,13 +2593,37 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
         }
         plans={plans}
         settings={settings}
+        whatsappState={wa}
+        studentPhone={selectedStudent?.phone}
         onSave={async (corrections) => {
-          const res = await correctAdmissionOrRenewalEntry(selectedStudent.id, correctTarget.renewalId, corrections);
+          const { autoSendWhatsapp, ...entryCorrections } = corrections || {};
+          const res = await correctAdmissionOrRenewalEntry(selectedStudent.id, correctTarget.renewalId, entryCorrections);
           if (res?.success) {
-            toast.success(`Entry corrected! Replacement receipt ${res.newReceiptNo} saved.`);
             setSelectedStudent((prev) =>
               prev && prev.id === selectedStudent.id ? { ...prev, ...res.studentUpdates } : prev
             );
+            // The correction is already saved; WhatsApp is best-effort and never undoes it.
+            let sendResult = null;
+            if (autoSendWhatsapp) {
+              const phone = selectedStudent.phone;
+              if (!phone) sendResult = { sent: false, reason: 'student has no phone number' };
+              else if (isDisconnected(wa)) sendResult = { sent: false, reason: 'WhatsApp disconnected' };
+              else {
+                const receiptType = receiptTypeForCorrectedEntry(
+                  { ...selectedStudent, ...res.studentUpdates },
+                  res.newReceiptNo,
+                  res.oldReceiptNo
+                );
+                sendResult = await sendCorrectedReceiptPdf({
+                  receiptNo: res.newReceiptNo,
+                  receiptType,
+                  send: (no, type) => api.whatsappSendReceipt(no, type),
+                  // api.whatsappSendReceipt reads the receipt from the server DB, so push the new receipt first.
+                  waitForSync: () => flushPendingSync?.(['payments', 'students']),
+                });
+              }
+            }
+            toast.success(correctedReceiptToast(res.newReceiptNo, sendResult));
           }
           return res;
         }}

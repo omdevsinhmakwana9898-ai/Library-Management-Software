@@ -873,6 +873,24 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   const syncNowRef = useRef(syncNow);
   syncNowRef.current = syncNow;
 
+  // Push this browser's pending saves (payments first, then students) to the server now,
+  // instead of waiting for the 400ms debounce. Used before a server-side action reads the new receipt.
+  const flushPendingSync = async (keys = ['payments', 'students']) => {
+    const sync = syncRef.current;
+    if (!sync?.isEnabled()) return false;
+    // Let React commit the latest state (and queue it) before flushing.
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 30));
+    let ok = true;
+    for (const key of keys) {
+      const value = latestStateRef.current?.[key];
+      if (value === undefined) continue;
+      try { await sync.flush(key, value); } catch { ok = false; }
+      if (sync.isDirty(key)) ok = false;
+    }
+    return ok;
+  };
+
   useEffect(() => {
     if (backendStatus !== 'online') return undefined;
     const tick = () => { syncNowRef.current?.(); };
@@ -3142,6 +3160,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       isRefreshing,
       refreshData,
       syncNow,
+      flushPendingSync,
       readOnly,
       lockedStaffId,
       // Central helpers

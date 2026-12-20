@@ -1,3 +1,4 @@
+import { paymentRowCanOpenReceipt } from './receipt.js';
 // Pure helpers for the Correct Entry flow (fixing wrong admission/renewal entries
 // atomically without voiding + losing the student's seat + re-admitting).
 import { periodEndDate, isIsoDate } from './dateUtils.js';
@@ -441,3 +442,109 @@ export const markPaymentVoidedCorrected = (payment, { today, staffName, replaced
         replacedByReceiptNo: replacedByReceiptNo || payment.replacedByReceiptNo || null,
       }
     : payment;
+
+// ---------- WhatsApp auto-send of the corrected receipt PDF ----------
+
+/** True when the library's WhatsApp is confirmed connected. */
+export function isWhatsappConnected(wa) {
+  return Boolean(wa && wa.checked && wa.allowed !== false && wa.state === 'connected');
+}
+
+const hasPhone = (phone) => String(phone || '').replace(/\D/g, '').length >= 10;
+
+/**
+ * State of the "Auto-send updated receipt PDF on WhatsApp" checkbox.
+ * Never blocks saving: when it cannot send, the checkbox is off and a short note explains why.
+ */
+export function correctedReceiptAutoSendState({ wa, studentPhone } = {}) {
+  if (!hasPhone(studentPhone)) {
+    return { canSend: false, defaultChecked: false, note: 'Student has no phone number.' };
+  }
+  if (wa && wa.checked && wa.allowed !== false && ['disconnected', 'not_created'].includes(wa.state)) {
+    return {
+      canSend: false,
+      defaultChecked: false,
+      note: 'WhatsApp disconnected — corrected receipt will be saved so you can send it later.',
+    };
+  }
+  if (!isWhatsappConnected(wa)) {
+    return { canSend: true, defaultChecked: false, note: 'WhatsApp status is not confirmed — tick to try sending.' };
+  }
+  return { canSend: true, defaultChecked: true, note: '' };
+}
+
+/**
+ * Same rule as the manual "Send receipt PDF" button in the student Payments tab:
+ * renewal_receipt when the student has any earlier receipt, otherwise admission_receipt.
+ * The corrected (voided) original is ignored so a corrected first admission stays an admission receipt.
+ */
+export function receiptTypeForCorrectedEntry(student, newReceiptNo, oldReceiptNo) {
+  const rows = Array.isArray(student?.paymentHistory) ? student.paymentHistory : [];
+  const earlier = rows.filter((p) => {
+    if (!p || !paymentRowCanOpenReceipt(p)) return false;
+    const key = p.receiptNo || p.id;
+    if (key === newReceiptNo) return false;
+    if (oldReceiptNo && key === oldReceiptNo) return false;
+    return true;
+  });
+  const replacement = rows.find((p) => p && p.receiptNo === newReceiptNo);
+  return earlier.length || /renew/i.test(replacement?.planName || replacement?.type || '')
+    ? 'renewal_receipt'
+    : 'admission_receipt';
+}
+
+const isNotFoundYet = (r, err) => {
+  if (err && (err.status === 404 || /not[ _-]?found/i.test(String(err.message || '')))) return true;
+  if (!r || typeof r !== 'object') return false;
+  const text = [r.error, r.reason, typeof r.message === 'string' ? r.message : r.message?.error, r.code]
+    .filter(Boolean).join(' ');
+  return r.statusCode === 404 || /not[ _-]?found|NOT_FOUND/i.test(text);
+};
+
+const sendFailureReason = (r, err) => {
+  if (err) return String(err.message || 'send failed').slice(0, 120);
+  if (!r) return 'no response';
+  if (r.status === 'skipped') return `skipped${r.reason ? `: ${r.reason}` : ''}`;
+  return String(r.error || r.message?.error || (typeof r.message === 'string' ? r.message : '') || 'could not send').slice(0, 120);
+};
+
+/**
+ * Send the corrected receipt PDF after it has been saved on the server.
+ * Waits for the pending sync first, retries once after retryDelayMs when the server
+ * says the receipt is not found yet (still syncing). Never throws.
+ * Returns { sent: boolean, reason?: string, duplicate?: boolean }.
+ */
+export async function sendCorrectedReceiptPdf({
+  receiptNo,
+  receiptType,
+  send,
+  waitForSync,
+  retryDelayMs = 1500,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+} = {}) {
+  if (!receiptNo || typeof send !== 'function') return { sent: false, reason: 'missing receipt' };
+  try { await waitForSync?.(); } catch { /* send anyway; the retry below covers a slow sync */ }
+  const attempt = async () => {
+    try {
+      const r = await send(receiptNo, receiptType);
+      if (r?.status === 'sent' || r?.status === 'duplicate') return { sent: true, duplicate: r.status === 'duplicate' };
+      return { sent: false, reason: sendFailureReason(r), notFound: isNotFoundYet(r) };
+    } catch (err) {
+      return { sent: false, reason: sendFailureReason(null, err), notFound: isNotFoundYet(null, err) };
+    }
+  };
+  let out = await attempt();
+  if (!out.sent && out.notFound) {
+    await sleep(retryDelayMs);
+    try { await waitForSync?.(); } catch { /* ignore */ }
+    out = await attempt();
+  }
+  return out.sent ? { sent: true, duplicate: out.duplicate } : { sent: false, reason: out.reason };
+}
+
+/** Toast text after a correction, with or without the WhatsApp result. */
+export function correctedReceiptToast(newReceiptNo, sendResult) {
+  if (!sendResult) return `Entry corrected! New receipt ${newReceiptNo} saved.`;
+  if (sendResult.sent) return `Entry corrected! New receipt ${newReceiptNo} saved & sent on WhatsApp.`;
+  return `Entry corrected! New receipt ${newReceiptNo} saved (WhatsApp not sent: ${sendResult.reason || 'not sent'}).`;
+}
