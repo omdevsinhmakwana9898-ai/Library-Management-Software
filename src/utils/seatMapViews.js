@@ -15,6 +15,7 @@ export const SEAT_COLORS = {
     vacant: '#f8fafc',
     maintenance: '#d97706',
     unavailable: '#64748b',
+    held: '#7c3aed',
   },
   payment: {
     paid: '#16a34a',

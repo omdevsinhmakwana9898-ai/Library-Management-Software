@@ -65,3 +65,51 @@ export function withAbsoluteUrl(link, origin = (typeof window !== 'undefined' ? 
   if (!link || !link.url || /^https?:\/\//i.test(link.url) || !origin) return link;
   return { ...link, url: `${origin.replace(/\/+$/, '')}${link.url.startsWith('/') ? '' : '/'}${link.url}` };
 }
+
+/** Remaining hold status & formatted countdown for an enquiry's seatHoldUntil timestamp. */
+export function formatHoldRemaining(seatHoldUntil, now = Date.now()) {
+  if (!seatHoldUntil) return { active: false, expired: false, remainingMs: 0, label: '' };
+  const until = new Date(seatHoldUntil).getTime();
+  const current = now instanceof Date ? now.getTime() : Number(now);
+  if (!Number.isFinite(until) || !Number.isFinite(current)) {
+    return { active: false, expired: false, remainingMs: 0, label: '' };
+  }
+  const remainingMs = until - current;
+  if (remainingMs <= 0) {
+    return { active: false, expired: true, remainingMs: 0, label: 'Hold expired' };
+  }
+  const totalMinutes = Math.max(1, Math.ceil(remainingMs / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  let label;
+  if (hours > 0 && mins > 0) label = `${hours}h ${mins}m left`;
+  else if (hours > 0) label = `${hours}h left`;
+  else label = `${mins}m left`;
+  return { active: true, expired: false, remainingMs, label };
+}
+
+/** Find an active enquiry hold matching a desk (excluding a specific enquiry if admitting that same person). */
+export function findActiveSeatHold(holds, { seatNo = '', seatId = '', sectionId = '', excludeEnquiryId = '', now = Date.now() } = {}) {
+  const targetSeatNo = String(seatNo || '').trim();
+  const targetSeatId = String(seatId || '').trim();
+  const targetSecId = String(sectionId || '').trim();
+  const skipId = String(excludeEnquiryId || '').trim();
+  if (!targetSeatNo && !targetSeatId) return null;
+  const current = now instanceof Date ? now.getTime() : Number(now);
+  return (holds || []).find((h) => {
+    if (!h) return false;
+    if (skipId && String(h.id || h._id || '') === skipId) return false;
+    if (h.status && h.status !== 'waiting') return false;
+    if (!h.seatHoldUntil) return false;
+    const until = new Date(h.seatHoldUntil).getTime();
+    if (!Number.isFinite(until) || until <= current) return false;
+    const hSeatId = String(h.preferredSeatId || '').trim();
+    const hSeatNo = String(h.preferredSeatNo || '').trim();
+    if (targetSeatId && hSeatId && hSeatId === targetSeatId) return true;
+    if (targetSeatNo && hSeatNo && hSeatNo === targetSeatNo) {
+      const hSecId = String(h.preferredSectionId || h.sectionId || '').trim();
+      if (!targetSecId || !hSecId || hSecId === targetSecId) return true;
+    }
+    return false;
+  }) || null;
+}

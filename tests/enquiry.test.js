@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   badgeCount, formatIndianMobile, indianMobileError, normalizeIndianMobile, telHref, timeAgo,
+  findActiveSeatHold,
+  formatHoldRemaining,
 } from '../src/utils/enquiry.js';
 import { normalizePoster, posterDocumentHtml, posterDraftOmitsUrl } from '../src/utils/enquiryPoster.js';
 import { branchSectionState, genderError, viewOnlyPlans, ENQUIRY_IMAGE_LIMITS } from '../src/utils/enquiryForm.js';
@@ -113,4 +115,31 @@ test('public enquiry form rules: field order, documents and plan sections, locke
     { planId: 'saas', name: 'SaaS Gold', priceMonthly: 4999 },
   ]);
   assert.deepEqual(plans, [{ id: 'p1', name: 'Morning', price: 999 }]);
+});
+
+test('formatHoldRemaining and findActiveSeatHold handle active, expired, and excluded holds', () => {
+  const now = new Date('2026-12-20T12:00:00Z').getTime();
+  assert.deepEqual(formatHoldRemaining(null, now), { active: false, expired: false, remainingMs: 0, label: '' });
+
+  const expired = formatHoldRemaining(new Date(now - 60_000).toISOString(), now);
+  assert.equal(expired.active, false);
+  assert.equal(expired.expired, true);
+  assert.equal(expired.label, 'Hold expired');
+
+  const active = formatHoldRemaining(new Date(now + (47 * 60 + 30) * 60_000).toISOString(), now);
+  assert.equal(active.active, true);
+  assert.equal(active.expired, false);
+  assert.equal(active.label, '47h 30m left');
+
+  const holds = [
+    { id: 'e1', name: 'Asha', mobile: '919876543210', status: 'waiting', preferredSeatId: 's-12', preferredSeatNo: 'A12', preferredSectionId: 'sec-a', seatHoldUntil: new Date(now + 3600_000).toISOString() },
+    { id: 'e2', name: 'Old', mobile: '919876543211', status: 'waiting', preferredSeatId: 's-13', preferredSeatNo: 'A13', preferredSectionId: 'sec-a', seatHoldUntil: new Date(now - 1000).toISOString() },
+  ];
+  assert.equal(findActiveSeatHold(holds, { seatNo: 'A12', sectionId: 'sec-a', now })?.id, 'e1');
+  // Admitting the same enquirer skips the conflict warning
+  assert.equal(findActiveSeatHold(holds, { seatNo: 'A12', sectionId: 'sec-a', excludeEnquiryId: 'e1', now }), null);
+  // Expired hold is ignored
+  assert.equal(findActiveSeatHold(holds, { seatNo: 'A13', sectionId: 'sec-a', now }), null);
+  // Different section does not conflict
+  assert.equal(findActiveSeatHold(holds, { seatNo: 'A12', sectionId: 'sec-b', now }), null);
 });

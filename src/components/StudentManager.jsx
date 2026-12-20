@@ -18,6 +18,8 @@ import { ShiftManagerModal } from './Modals/ShiftManagerModal';
 import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { BulkStudentModal } from './Modals/BulkStudentModal';
 import { EditStudentModal } from './Modals/EditStudentModal';
+import { CancelAdmissionModal } from './Modals/CancelAdmissionModal';
+import { studentTotalPaid } from '../utils/cancelAdmission.js';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
@@ -44,6 +46,8 @@ import { isAdmissionVoid } from '../utils/admissionVoid.js';
 import { areSeatTypesEquivalent } from '../utils/seatTypeUtils';
 import { planMatchesSeatType } from '../utils/planSeatTypes';
 import { WaitingList } from './enquiry/WaitingList';
+import { findActiveSeatHold } from '../utils/enquiry';
+import { SeatHoldOverrideModal } from './enquiry/SeatHoldOverrideModal';
 import { useWaitingEnquiryCount } from './enquiry/useWaitingEnquiryCount';
 import { badgeCount } from '../utils/enquiry';
 import { useAuth } from '../auth/AuthContext';
@@ -243,7 +247,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     settings, students, branches, sections, activeBranchId, setActiveBranchId, plans, shifts, seatTypes, 
     renewSubscription, changeSeat, extendStudentDueDate, archiveStudent,
     cancelAdmission, cancelRenewalTransaction, getValidDesksList, getAvailableEligibleSeats, 
-    currentStaff, waitingList, removeFromWaitingList, updateWaitingListStatus, hasPermission, updateStudentDetails,
+    payments, currentStaff, waitingList, removeFromWaitingList, updateWaitingListStatus, hasPermission, updateStudentDetails,
     lockedStaffId, lockedBranchId, lockedBranchIds, getMatchingPlans, todayStr, readOnly: isReadOnly, updatePaymentProofs, canManagePaymentProofs, syncNow
   } = useLibrary();
   const { user, subscriptionAccess } = useAuth() || {};
@@ -398,6 +402,18 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const [seatChangeReason, setSeatChangeReason] = useState('');
   const seatChangeReasonRef = useRef(null);
   const [seatReasonOther, setSeatReasonOther] = useState(false);
+  const [enquirySeatHolds, setEnquirySeatHolds] = useState([]);
+  const [pendingSeatChangeHold, setPendingSeatChangeHold] = useState(null);
+  const [seatChangeOverrideBusy, setSeatChangeOverrideBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isSeatModalOpen) { setPendingSeatChangeHold(null); return; }
+    let cancelled = false;
+    api.enquirySeatHolds()
+      .then((res) => { if (!cancelled) setEnquirySeatHolds(res?.items || []); })
+      .catch(() => { if (!cancelled) setEnquirySeatHolds([]); });
+    return () => { cancelled = true; };
+  }, [isSeatModalOpen]);
 
   // Document preview & extension state
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -865,9 +881,19 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     return { amount: r.amount, days: r.remainingDays, oldFee, newFee, totalDays, newPlanId: newPlan.id, moveDate: todayStr, paidUntil: selectedStudent.expiryDate, suggestedAmount: r.amount };
   })();
 
-  const handleExecuteSeatChange = async (e) => {
-    e.preventDefault();
+  const handleExecuteSeatChange = async (e, { bypassHoldCheck = false } = {}) => {
+    e?.preventDefault?.();
     if (!selectedStudent || !newSeatNo || !newShiftId || !newBlockId || !newSeatTypeId) return;
+    if (!bypassHoldCheck) {
+      const conflictHold = findActiveSeatHold(enquirySeatHolds, {
+        seatNo: newSeatNo,
+        sectionId: newBlockId,
+      });
+      if (conflictHold) {
+        setPendingSeatChangeHold(conflictHold);
+        return;
+      }
+    }
     const effectiveBranchId = relocateBranchId || selectedStudent.branchId;
     if (relocPriceChange && relocPriceChange.amount > 0 && relocCollect) {
       const relocRefErr = paymentReferenceError({ method: relocMethod, referenceNo: relocReferenceNo });
@@ -893,6 +919,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     } : null;
     const success = await changeSeat(selectedStudent.id, newBlockId, newSeatTypeId, newSeatNo, seatChangeReason, newShiftId, effectiveBranchId, priceChange);
     if (success !== false) {
+      window.dispatchEvent(new CustomEvent('libos:enquiries-changed'));
       toast.success(`Desk for ${selectedStudent.name} updated to ${newSeatNo}`);
       setIsSeatModalOpen(false);
       setNewSeatNo('');
@@ -1086,29 +1113,44 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
 
   const handleBulkRemove = (ids) => {
     if (ids.length === 0) return;
-    const reason = window.prompt(`Enter reason for cancelling ${ids.length} admissions:`);
-    if (!reason) return;
-    
-    let refundAmt = 0;
-    if (currentStaff?.permissions?.canProcessRefunds) {
-      const amtStr = window.prompt("Enter refund amount per student (if any) or 0:", "0");
-      if (amtStr !== null) refundAmt = parseFloat(amtStr) || 0;
-    }
-    
-    if (window.confirm(`Are you sure you want to cancel admission for ${ids.length} students? Refund Amount per student: ₹${refundAmt}`)) {
+    setCancelTarget({ bulk: true, ids: [...ids] });
+  };
+
+  const canCancelAdmission = hasPermission('admissions', 'delete');
+  const canProcessRefunds = hasPermission('payments', 'approve') || hasPermission('payments', 'delete');
+  const [cancelTarget, setCancelTarget] = useState(null);
+
+  const handleCancelConfirm = ({ reason, refundAmount, refundMethod }) => {
+    if (!cancelTarget) return;
+    if (cancelTarget.bulk) {
+      const ids = cancelTarget.ids || [];
       let count = 0;
       ids.forEach(id => {
-        if(cancelAdmission(id, reason, refundAmt)) count++;
+        if (cancelAdmission(id, reason, refundAmount, refundMethod)) count++;
       });
-      toast.success(`Successfully cancelled ${count} admissions.`);
+      if (count === 0) {
+        toast.error('Could not cancel the selected admissions.');
+        return;
+      }
+      if (count < ids.length) toast.error(`${ids.length - count} admission(s) could not be cancelled.`);
+      toast.success(`Successfully cancelled ${count} admission${count === 1 ? '' : 's'}.`);
       setSelectedIds([]);
       setIsSelectionMode(false);
+      setCancelTarget(null);
+      return;
     }
+    const student = cancelTarget.student;
+    if (!student) return;
+    const ok = cancelAdmission(student.id, reason, refundAmount, refundMethod);
+    if (!ok) return; // permission denied or missing student: keep the modal open, no success toast
+    setCancelTarget(null);
+    setSelectedStudent(null);
+    toast.success(`Admission cancelled for ${student.name}.`);
   };
 
   const canCreateAdmission = hasPermission('admissions', 'create') || hasPermission('students', 'create');
   const canViewStudents = hasPermission('students', 'view');
-  const canManageStudents = hasPermission('students', 'edit') || hasPermission('renewals', 'create') || Boolean(currentStaff?.permissions?.canCancelAdmission);
+  const canManageStudents = hasPermission('students', 'edit') || hasPermission('renewals', 'create') || canCancelAdmission;
 
   return (
     <ErrorBoundary componentName="Student Records">
@@ -1264,7 +1306,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
               <MessageCircle size={14} /> Send WhatsApp
             </button>
             
-            {currentStaff?.permissions?.canCancelAdmission && (
+            {canCancelAdmission && (
               <button 
                 className="btn btn-secondary" 
                 disabled={selectedIds.length === 0} 
@@ -1543,25 +1585,12 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                 }}><Clock size={14} /> Extend Due Date</button>
                 <button className="btn btn-secondary" onClick={() => setIsEditStudentModalOpen(true)}><Edit size={14} /> Edit Student Details</button>
                 <div style={{ flex: 1 }}></div>
-                {currentStaff?.permissions?.canCancelAdmission && (
+                {canCancelAdmission && (
                   <button 
                     className="btn btn-secondary" 
+                    data-testid="cancel-admission-btn"
                     style={{ color: '#ef4444', borderColor: '#fee2e2', background: '#fef2f2' }}
-                    onClick={() => {
-                      const reason = window.prompt("Reason for cancellation:");
-                      if (!reason) return;
-                      let refundAmt = 0;
-                      if (currentStaff?.permissions?.canProcessRefunds) {
-                        const amtStr = window.prompt("Enter refund amount (if any) or 0:", "0");
-                        if (amtStr !== null) refundAmt = parseFloat(amtStr) || 0;
-                      }
-                      
-                      if (window.confirm(`Are you sure you want to cancel admission for ${selectedStudent.name}? Refund Amount: ₹${refundAmt}`)) {
-                        cancelAdmission(selectedStudent.id, reason, refundAmt);
-                        setSelectedStudent(null);
-                        toast.success(`Admission cancelled for ${selectedStudent.name}.`);
-                      }
-                    }}
+                    onClick={() => setCancelTarget({ bulk: false, student: selectedStudent })}
                   >
                     <Trash2 size={14} /> Cancel Admission
                   </button>
@@ -1615,7 +1644,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                                 {record.voided && (
                                   <span data-testid="voided-badge" style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', color: '#b91c1c' }}>Voided</span>
                                 )}
-                                {!record.voided && currentStaff?.permissions?.canCancelAdmission && (
+                                {!record.voided && canCancelAdmission && (
                                   <button
                                     className="btn btn-secondary"
                                     style={{ padding: '4px 8px', fontSize: '12px', color: '#ef4444', borderColor: '#fee2e2', background: '#fef2f2' }}
@@ -2538,9 +2567,10 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
                       ) : (
                         <>
                           <option value="" disabled>Select an available seat</option>
-                          {availableRelocateSeats.map(s => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
+                          {availableRelocateSeats.map(s => {
+                            const held = findActiveSeatHold(enquirySeatHolds, { seatNo: s, sectionId: newBlockId });
+                            return <option key={s} value={s}>{held ? `${s} (Enquiry Hold)` : s}</option>;
+                          })}
                         </>
                       )}
                     </select>
@@ -2589,6 +2619,22 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
           </motion.div>
         )}
       </AnimatePresence>
+
+      <SeatHoldOverrideModal
+        hold={pendingSeatChangeHold}
+        seatNo={newSeatNo}
+        busy={seatChangeOverrideBusy}
+        onChooseAnother={() => setPendingSeatChangeHold(null)}
+        onProceed={async () => {
+          setSeatChangeOverrideBusy(true);
+          try {
+            setPendingSeatChangeHold(null);
+            await handleExecuteSeatChange(null, { bypassHoldCheck: true });
+          } finally {
+            setSeatChangeOverrideBusy(false);
+          }
+        }}
+      />
 
       <StudentPhotoLightbox
         src={photoLightbox?.src}
@@ -2686,6 +2732,19 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
         isOpen={isBulkModalOpen}
         onClose={() => setIsBulkModalOpen(false)}
       />
+      <AnimatePresence>
+        {cancelTarget && (
+          <CancelAdmissionModal
+            isOpen={Boolean(cancelTarget)}
+            students={cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]}
+            paidTotal={(cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]).filter(Boolean).reduce((sum, st) => sum + studentTotalPaid(st, payments), 0)}
+            canRefund={canProcessRefunds}
+            onClose={() => setCancelTarget(null)}
+            onConfirm={handleCancelConfirm}
+          />
+        )}
+      </AnimatePresence>
+
       <EditStudentModal
         isOpen={isEditStudentModalOpen}
         onClose={() => setIsEditStudentModalOpen(false)}
