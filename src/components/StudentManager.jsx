@@ -21,7 +21,7 @@ import { EditStudentModal } from './Modals/EditStudentModal';
 import CorrectEntryModal from './Modals/CorrectEntryModal';
 import { canCorrectEntry, isLatestActiveRenewal, formatPreSubmitSummary, receiptTypeForCorrectedEntry, sendCorrectedReceiptPdf, correctedReceiptToast } from '../utils/entryCorrection';
 import { CancelAdmissionModal } from './Modals/CancelAdmissionModal';
-import { studentTotalPaid } from '../utils/cancelAdmission.js';
+import { studentPaymentSummary, combinePaymentSummaries } from '../utils/cancelAdmission.js';
 import { handleSplitAmountChange, handleAddSplitComponent, handleRemoveSplitComponent, validateSplitPayment } from '../utils/splitPaymentUtils';
 import { paymentReferenceError } from '../utils/paymentReference';
 import { ReferenceField } from './ReferenceField';
@@ -2927,7 +2927,8 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
           <CancelAdmissionModal
             isOpen={Boolean(cancelTarget)}
             students={cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]}
-            paidTotal={(cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]).filter(Boolean).reduce((sum, st) => sum + studentTotalPaid(st, payments), 0)}
+            paidTotal={combinePaymentSummaries((cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]).filter(Boolean).map(st => studentPaymentSummary(st, payments))).total}
+            paidModeLabel={combinePaymentSummaries((cancelTarget.bulk ? students.filter(st => (cancelTarget.ids || []).includes(st.id)) : [cancelTarget.student]).filter(Boolean).map(st => studentPaymentSummary(st, payments))).modeLabel}
             canRefund={canProcessRefunds}
             onClose={() => setCancelTarget(null)}
             onConfirm={handleCancelConfirm}

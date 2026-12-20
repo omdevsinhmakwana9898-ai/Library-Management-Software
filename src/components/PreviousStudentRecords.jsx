@@ -11,6 +11,7 @@ import {
 import { StudentExcelViewModal } from './Modals/StudentExcelViewModal';
 import { RestoreStudentModal } from './Modals/RestoreStudentModal';
 import { getCanonicalShifts, matchesShiftFilter } from '../utils/shiftUtils';
+import { displayPaymentMode } from '../utils/cancelAdmission.js';
 
 export const PreviousStudentRecords = ({ setActiveTab }) => {
   const { archivedStudents, permanentlyDeleteStudent, clearArchivedHistory, branches, activeBranchId, plans, shifts, payments } = useLibrary();
@@ -71,6 +72,19 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
   }, [selectedStudent, payments]);
 
   // Combined cancellation records
+  // Processed refund mode(s) from this student's refund ledger rows (REF-...).
+  const refundModeLabel = React.useMemo(() => {
+    const modes = [];
+    (studentPayments || []).forEach(p => {
+      if (!p || p.voided === true || p.status === 'Voided') return;
+      const amt = Number(p.netTotal ?? p.amount ?? 0) || 0;
+      if (!(p.isRefund === true || p.type === 'Refund' || amt < 0)) return;
+      const m = displayPaymentMode(p.method || p.paymentMethod);
+      if (m && !modes.includes(m)) modes.push(m);
+    });
+    return modes.join(' + ');
+  }, [studentPayments]);
+
   const studentCancellations = React.useMemo(() => {
     if (!selectedStudent) return [];
     const history = selectedStudent.cancellationHistory || [];
@@ -300,7 +314,7 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                   <div style={{ display: 'flex', gap: '16px', marginTop: '6px', fontSize: '12px', color: '#b91c1c' }}>
                     <span>Processed By: <strong>{studentCancellations[0].staffName || 'Admin'}</strong></span>
                     {studentCancellations[0].refundAmount > 0 && (
-                      <span>Refund: <strong>₹{studentCancellations[0].refundAmount?.toLocaleString()}</strong></span>
+                      <span>Refund: <strong>₹{studentCancellations[0].refundAmount?.toLocaleString()}</strong>{refundModeLabel ? ` via ${refundModeLabel}` : ''}</span>
                     )}
                   </div>
                 </div>
@@ -405,7 +419,7 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                                 )}
                               </div>
                               <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                {payment.date || 'N/A'} • {payment.method || 'Standard'} {payment.staffName ? `• by ${payment.staffName}` : ''}
+                                {payment.date || 'N/A'} • {isRefund && payment.method ? `Refunded via ${displayPaymentMode(payment.method)}` : (payment.method || 'Standard')} {payment.staffName ? `• by ${payment.staffName}` : ''}
                               </div>
                               {payment.reason && (
                                 <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '2px' }}>Reason: {payment.reason}</div>
@@ -454,7 +468,7 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                         <div style={{ textAlign: 'right' }}>
                           <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', fontWeight: 600 }}>REFUND AMOUNT</div>
                           <div style={{ fontWeight: 700, fontSize: '15px', color: can.refundAmount > 0 ? '#ef4444' : 'var(--text-secondary)', marginTop: '2px' }}>
-                            {can.refundAmount > 0 ? `₹${can.refundAmount}` : '₹0 (No Refund)'}
+                            {can.refundAmount > 0 ? `₹${can.refundAmount}${refundModeLabel ? ` via ${refundModeLabel}` : ''}` : '₹0 (No Refund)'}
                           </div>
                         </div>
                       </div>
