@@ -12,6 +12,7 @@ import { PaymentProofFields } from '../PaymentProofFields';
 import { paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../../utils/paymentProof';
 import { getCanonicalSeatTypes } from '../../utils/seatTypeUtils';
 import { planAppliesToSection } from '../../utils/scopeResolver';
+import { getPlanSeatTypeIds, planMatchesSeatType } from '../../utils/planSeatTypes';
 
 export const BulkStudentModal = ({ isOpen, onClose }) => {
   const {
@@ -135,6 +136,7 @@ export const BulkStudentModal = ({ isOpen, onClose }) => {
         if (!planAppliesToSection(p, slot.sectionId)) return false;
         
         // Match seat type
+        if (slot.seatTypeId && getPlanSeatTypeIds(p).length > 0 && !planMatchesSeatType(p, slot.seatTypeId, seatTypes)) return false;
         if (p.seatTypes && p.seatTypes.length > 0 && !p.seatTypes.includes(slot.seatTypeId)) return false;
         
         // Ensure plan supports at least one shift
@@ -206,6 +208,7 @@ export const BulkStudentModal = ({ isOpen, onClose }) => {
       const validPlans = plans.filter(p => {
         if (p.branchId && p.branchId !== 'all' && p.branchId !== slot.branchId) return false;
         if (!planAppliesToSection(p, slot.sectionId)) return false;
+        if (slot.seatTypeId && getPlanSeatTypeIds(p).length > 0 && !planMatchesSeatType(p, slot.seatTypeId, seatTypes)) return false;
         if (p.seatTypes && p.seatTypes.length > 0 && !p.seatTypes.includes(slot.seatTypeId)) return false;
         const planShifts = p.shifts || [];
         if (planShifts.length > 0 && !validSlotShifts.some(vs => planShifts.includes(vs.id))) return false;

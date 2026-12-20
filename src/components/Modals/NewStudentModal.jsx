@@ -33,6 +33,7 @@ import { planAppliesToSection } from '../../utils/scopeResolver';
 import { childrenAfterSectionChange, shiftAfterPlanChange, shouldFilterPlansByShift } from '../../utils/admissionHierarchy';
 import { clientCanEditAmount } from '../../utils/amountPermission';
 import { getCanonicalSeatTypes, areSeatTypesEquivalent } from '../../utils/seatTypeUtils';
+import { getPlanSeatTypeIds, planMatchesSeatType, getSeatTypesForPlan, seatTypeAfterPlanPick } from '../../utils/planSeatTypes';
 
 export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPayload, onAdmitted }) => {
   const { 
@@ -223,7 +224,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       
       // In plan-first flow, show all plans for the branch/section. Selecting a plan auto-updates the seat type.
       if (admissionFlow === 'seat-first') {
-        if (seatTypeId && p.seatTypeId && p.seatTypeId !== seatTypeId && !areSeatTypesEquivalent(seatTypes, p.seatTypeId, seatTypeId)) return false;
+        if (seatTypeId && getPlanSeatTypeIds(p).length > 0 && !planMatchesSeatType(p, seatTypeId, seatTypes)) return false;
       }
       
       // In plan-first, shift is a child of plan — do not hide plans that omit the current shift
@@ -303,16 +304,26 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     }
   }, [branchId, sections, sectionId]);
 
+  // Plan-first with a multi seat-type plan: the user may pick among the plan's allowed seat types.
+  const selectableSeatTypes = useMemo(() => {
+    if (admissionFlow !== 'plan-first' || !planId) return validSeatTypes;
+    const plan = plans.find(p => p.id === planId);
+    if (!plan || getPlanSeatTypeIds(plan).length === 0) return validSeatTypes;
+    const allowed = getSeatTypesForPlan(plan, validSeatTypes);
+    return allowed.length > 0 ? allowed : validSeatTypes;
+  }, [admissionFlow, planId, plans, validSeatTypes, seatTypes]);
+
   // Auto-sync seatTypeId with validSeatTypes
   useEffect(() => {
-    if (validSeatTypes.length > 0) {
-      if (!seatTypeId || !validSeatTypes.some(st => st.id === seatTypeId || areSeatTypesEquivalent(seatTypes, st.id, seatTypeId))) {
-        setSeatTypeId(validSeatTypes[0].id);
+    if (selectableSeatTypes.length > 0) {
+      if (!seatTypeId || !selectableSeatTypes.some(st => st.id === seatTypeId || areSeatTypesEquivalent(seatTypes, st.id, seatTypeId))) {
+        // Prefer a seat type allowed by the selected plan when restricting.
+        setSeatTypeId(selectableSeatTypes[0].id);
       }
     } else {
       setSeatTypeId('');
     }
-  }, [validSeatTypes, seatTypeId, seatTypes]);
+  }, [selectableSeatTypes, seatTypeId, seatTypes]);
 
   // Progressive Defaults: if only 1 branch or 1 section, auto-select
   useEffect(() => {
@@ -376,7 +387,9 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
     if (!planId) return;
     const selectedPlan = plans.find(p => p.id === planId);
     if (!selectedPlan) return;
-    if (selectedPlan.seatTypeId) setSeatTypeId(selectedPlan.seatTypeId);
+    if (getPlanSeatTypeIds(selectedPlan).length > 0) {
+      setSeatTypeId(prev => seatTypeAfterPlanPick(selectedPlan, prev, seatTypes, validSeatTypes));
+    }
     const pricing = selectedPlan.durationPricing || [];
     if (pricing.length > 0) {
       const matchPrice = pricing.find(dp => dp.durationMonths === durationMonths) || pricing[0];
@@ -891,7 +904,7 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label" style={{ fontSize: '12px' }}>Seat Type *</label>
                   <select className="form-select" value={seatTypeId} onChange={e => setSeatTypeId(e.target.value)}>
-                    {validSeatTypes.map(st => (
+                    {selectableSeatTypes.map(st => (
                       <option key={st.id} value={st.id}>{st.name} ({st.allocationMode})</option>
                     ))}
                   </select>
