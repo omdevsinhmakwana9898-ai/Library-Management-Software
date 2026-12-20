@@ -66,14 +66,14 @@ test('StudentManager uses granular permissions instead of legacy flags', () => {
   assert.match(sm, /hasPermission\('payments', 'approve'\) \|\| hasPermission\('payments', 'delete'\)/);
   assert.doesNotMatch(sm, /Reason for cancellation:/);
   assert.doesNotMatch(sm, /Enter reason for cancelling/);
-  assert.match(sm, /const ok = cancelAdmission\(student\.id, reason, refundAmount, refundMethod\);\s*if \(!ok\) return;/);
+  assert.match(sm, /const ok = cancelAdmission\(student\.id, reason, refundAmount, refundMethod, refundReferenceNo\);\s*if \(!ok\) return;/);
   assert.match(sm, /<CancelAdmissionModal/);
 });
 
 test('LibraryContext grants owner session without staff record and records refund mode', () => {
   const ctx = read('../src/context/LibraryContext.jsx');
   assert.match(ctx, /if \(!lockedStaffId && staff === currentStaff\) return true;/);
-  assert.match(ctx, /cancelAdmission = \(studentId, reason, refundAmount = 0, refundMethod = 'Cash'\)/);
+  assert.match(ctx, /cancelAdmission = \(studentId, reason, refundAmount = 0, refundMethod = 'Cash', refundReferenceNo = ''\)/);
   assert.match(ctx, /method: normalizeRefundMethod\(refundMethod\)/);
 });
 
@@ -304,4 +304,45 @@ test('isInitialAdmissionRecord / historyRowCancelAction route initial admission 
   assert.equal(isInitialAdmissionRecord({ renewalHistory: [] }, 'A1'), false);
   assert.equal(isInitialAdmissionRecord(null, 'A1'), false);
   assert.equal(historyRowCancelAction(renewed, 'missing'), 'void-renewal');
+});
+
+// --- Reference / UTR for non-cash refunds in Cancel Admission ---
+import { requiresReference, referenceError, trimReference, stampPaymentReference, REFERENCE_REQUIRED_MSG } from '../src/utils/paymentReference.js';
+
+test('cancel refund: non-cash modes require a Reference / UTR, Cash does not', () => {
+  for (const m of ['UPI', 'Card', 'Bank Transfer']) {
+    assert.equal(requiresReference(normalizeRefundMethod(m)), true, m);
+    assert.equal(referenceError(normalizeRefundMethod(m), '', { required: true }), REFERENCE_REQUIRED_MSG);
+    assert.equal(referenceError(normalizeRefundMethod(m), '   ', { required: true }), REFERENCE_REQUIRED_MSG);
+    assert.equal(referenceError(normalizeRefundMethod(m), 'UTR123456', { required: true }), '');
+  }
+  assert.equal(requiresReference(normalizeRefundMethod('Cash')), false);
+  assert.equal(referenceError(normalizeRefundMethod('Cash'), '', { required: true }), '');
+  // Unknown mode falls back to Cash, so no reference is demanded.
+  assert.equal(requiresReference(normalizeRefundMethod('???')), false);
+});
+
+test('cancel refund row: non-cash refund keeps trimmed referenceNo, cash refund drops it', () => {
+  const student = { id: 'S1', name: 'A', branchId: 'b1' };
+  const upi = stampPaymentReference({ ...buildCancelRefundPayment(student, 2000, 'UPI', { receiptNo: 'REF-1' }), referenceNo: trimReference('  UTR-9988 ') });
+  assert.equal(upi.referenceNo, 'UTR-9988');
+  assert.equal(upi.method, 'UPI');
+  assert.equal(upi.isRefund, true);
+  const cash = stampPaymentReference({ ...buildCancelRefundPayment(student, 500, 'Cash', { receiptNo: 'REF-2' }), referenceNo: 'STALE' });
+  assert.equal(cash.referenceNo, undefined);
+});
+
+test('Cancel Admission modal renders Reference / UTR input for non-cash refunds and blocks submit without it', () => {
+  const modal = read('../src/components/Modals/CancelAdmissionModal.jsx');
+  assert.match(modal, /data-testid="cancel-refund-reference-input"/);
+  assert.match(modal, /maxLength=\{REFERENCE_MAX\}/);
+  assert.match(modal, /needsReference = showModes && requiresReference\(normalizedRefundMethod\)/);
+  assert.match(modal, /if \(needsReference && refErr\) \{\s*setRefAttempted\(true\);\s*return;/);
+  assert.match(modal, /refundReferenceNo: ref/);
+  const sm = read('../src/components/StudentManager.jsx');
+  assert.match(sm, /cancelAdmission\(id, reason, refundAmount, refundMethod, refundReferenceNo\)/);
+  const ctx = read('../src/context/LibraryContext.jsx');
+  assert.match(ctx, /setPayments\(prev => \[stampPaymentReference\(newPayment\), \.\.\.prev\]\)/);
+  assert.match(ctx, /refundReferenceNo: trimReference\(refundReferenceNo\)/);
+  assert.match(read('../src/components/PreviousStudentRecords.jsx'), /previous-cancel-refund-ref/);
 });

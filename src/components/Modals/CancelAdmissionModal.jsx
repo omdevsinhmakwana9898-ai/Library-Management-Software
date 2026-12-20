@@ -7,17 +7,26 @@ import {
   DEFAULT_REFUND_METHOD,
   validateCancelAdmissionForm,
   formatRupees,
+  normalizeRefundMethod,
 } from '../../utils/cancelAdmission.js';
+import {
+  requiresReference,
+  referenceError,
+  trimReference,
+  REFERENCE_MAX,
+} from '../../utils/paymentReference.js';
 
 /**
  * Clean, mobile-friendly Cancel Admission dialog (single student or bulk).
- * onConfirm({ reason, refundAmount, refundMethod }) must return true on success; the modal stays open otherwise.
+ * onConfirm({ reason, refundAmount, refundMethod, refundReferenceNo }) must return true on success; the modal stays open otherwise.
  */
 export const CancelAdmissionModal = ({ isOpen, students = [], paidTotal = 0, paidModeLabel = '', canRefund = false, onClose, onConfirm }) => {
   const [chip, setChip] = useState('');
   const [text, setText] = useState('');
   const [refundAmount, setRefundAmount] = useState('0');
   const [refundMethod, setRefundMethod] = useState(DEFAULT_REFUND_METHOD);
+  const [refundReferenceNo, setRefundReferenceNo] = useState('');
+  const [refAttempted, setRefAttempted] = useState(false);
   const [errors, setErrors] = useState({});
 
   useEffect(() => {
@@ -26,6 +35,8 @@ export const CancelAdmissionModal = ({ isOpen, students = [], paidTotal = 0, pai
       setText('');
       setRefundAmount('0');
       setRefundMethod(DEFAULT_REFUND_METHOD);
+      setRefundReferenceNo('');
+      setRefAttempted(false);
       setErrors({});
     }
   }, [isOpen]);
@@ -41,13 +52,22 @@ export const CancelAdmissionModal = ({ isOpen, students = [], paidTotal = 0, pai
   const modeLabel = String(paidModeLabel || '').trim();
   const paidWithMode = `${formatRupees(paid)}${modeLabel ? ` (${modeLabel})` : ''}`;
   const showModes = canRefund && Number.isFinite(amountNum) && amountNum > 0;
+  // Non-cash refund (UPI / Card / Bank Transfer) with an amount needs a Reference / UTR number (API rule).
+  const normalizedRefundMethod = normalizeRefundMethod(refundMethod);
+  const needsReference = showModes && requiresReference(normalizedRefundMethod);
+  const refErr = needsReference ? referenceError(normalizedRefundMethod, refundReferenceNo, { required: true }) : '';
 
   const submit = (e) => {
     e?.preventDefault?.();
     const res = validateCancelAdmissionForm({ chip, text, refundAmount, refundMethod, canRefund });
     setErrors(res.errors);
+    if (needsReference && refErr) {
+      setRefAttempted(true);
+      return;
+    }
     if (!res.ok) return;
-    onConfirm?.({ reason: res.reason, refundAmount: res.refundAmount, refundMethod: res.refundMethod });
+    const ref = needsReference ? trimReference(refundReferenceNo) : '';
+    onConfirm?.({ reason: res.reason, refundAmount: res.refundAmount, refundMethod: res.refundMethod, refundReferenceNo: ref });
   };
 
   const labelStyle = { display: 'block', fontSize: '13px', fontWeight: 600, color: '#0F172A', marginBottom: '8px' };
@@ -196,7 +216,7 @@ export const CancelAdmissionModal = ({ isOpen, students = [], paidTotal = 0, pai
                         key={m.value}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setRefundMethod(m.value)}
+                        onClick={() => { setRefundMethod(m.value); setRefAttempted(false); if (!requiresReference(normalizeRefundMethod(m.value))) setRefundReferenceNo(''); }}
                         style={{
                           flex: '1 1 calc(50% - 4px)', minWidth: 0, padding: '10px 6px', borderRadius: '10px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', textAlign: 'center', whiteSpace: 'nowrap',
                           border: active ? '1.5px solid #2563EB' : '1px solid #E2E8F0',
@@ -209,6 +229,29 @@ export const CancelAdmissionModal = ({ isOpen, students = [], paidTotal = 0, pai
                     );
                   })}
                 </div>
+                {needsReference && (
+                  <div data-testid="cancel-refund-reference" style={{ marginTop: '12px' }}>
+                    <label htmlFor="cancel-refund-reference-input" style={labelStyle}>
+                      Reference / UTR Number <span style={{ color: '#DC2626' }}>*</span>
+                    </label>
+                    <input
+                      id="cancel-refund-reference-input"
+                      data-testid="cancel-refund-reference-input"
+                      type="text"
+                      autoComplete="off"
+                      value={refundReferenceNo}
+                      maxLength={REFERENCE_MAX}
+                      placeholder="e.g. UPI UTR / Transaction ID"
+                      aria-required="true"
+                      aria-invalid={Boolean(refAttempted && refErr)}
+                      onChange={(e) => setRefundReferenceNo(e.target.value)}
+                      style={{ ...inputStyle, borderColor: refAttempted && refErr ? '#F87171' : '#E2E8F0' }}
+                    />
+                    {refAttempted && refErr && (
+                      <div role="alert" data-testid="cancel-refund-reference-error" style={{ fontSize: '12px', color: '#DC2626', marginTop: '6px' }}>{refErr}</div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

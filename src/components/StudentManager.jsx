@@ -1123,13 +1123,13 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
   const canProcessRefunds = hasPermission('payments', 'approve') || hasPermission('payments', 'delete');
   const [cancelTarget, setCancelTarget] = useState(null);
 
-  const handleCancelConfirm = ({ reason, refundAmount, refundMethod }) => {
+  const handleCancelConfirm = ({ reason, refundAmount, refundMethod, refundReferenceNo = '' }) => {
     if (!cancelTarget) return;
     if (cancelTarget.bulk) {
       const ids = cancelTarget.ids || [];
       let count = 0;
       ids.forEach(id => {
-        if (cancelAdmission(id, reason, refundAmount, refundMethod)) count++;
+        if (cancelAdmission(id, reason, refundAmount, refundMethod, refundReferenceNo)) count++;
       });
       if (count === 0) {
         toast.error('Could not cancel the selected admissions.');
@@ -1144,7 +1144,7 @@ export const StudentManager = ({ onOpenNewStudent, selectedStudent, setSelectedS
     }
     const student = cancelTarget.student;
     if (!student) return;
-    const ok = cancelAdmission(student.id, reason, refundAmount, refundMethod);
+    const ok = cancelAdmission(student.id, reason, refundAmount, refundMethod, refundReferenceNo);
     if (!ok) return; // permission denied or missing student: keep the modal open, no success toast
     setCancelTarget(null);
     setSelectedStudent(null);
