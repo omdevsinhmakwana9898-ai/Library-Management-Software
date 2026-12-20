@@ -14,7 +14,7 @@ import { DEFAULT_ENTRY_CORRECTION_WINDOW_DAYS, canCorrectEntry, buildEntryCorrec
 import { todayIST, validatePaidOn, applyRenewalToStudent, formatDate } from '../utils/dateUtils';
 import { periodSnapshots, holdsDesk, NEW_LIBRARY_GRACE_DAYS, DEFAULT_EXPIRED_PERIOD_DAYS } from '../utils/subscriptionLifecycle.js';
 import { countPlanStudents, studentLimitExceededCopy, cachedStudentLimit, rememberPlanLimits } from '../utils/planLimitCopy';
-import { stampPaymentReference } from '../utils/paymentReference';
+import { stampPaymentReference, requiresReference, trimReference } from '../utils/paymentReference';
 import { collectorIdentity } from '../utils/paymentCollector';
 import { paymentProofRefs, paymentProofModeOf, paymentProofsMissing, PAYMENT_PROOF_REQUIRED_MESSAGE } from '../utils/paymentProof';
 import { previewIdSeries } from '../utils/idSeries.js';
@@ -2423,7 +2423,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
   };
 
   // Archive & Cancellation
-  const archiveStudent = (studentId, cancelReason, refundAmount = 0, refundMethod = null) => {
+  const archiveStudent = (studentId, cancelReason, refundAmount = 0, refundMethod = null, refundReferenceNo = '') => {
     const student = students.find(s => s.id === studentId);
     if (!student) return;
     
@@ -2432,6 +2432,9 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
       reason: cancelReason || "Cancelled",
       refundAmount,
       refundMethod: refundAmount > 0 && refundMethod ? normalizeRefundMethod(refundMethod) : null,
+      ...(refundAmount > 0 && refundMethod && requiresReference(normalizeRefundMethod(refundMethod)) && trimReference(refundReferenceNo)
+        ? { refundReferenceNo: trimReference(refundReferenceNo) }
+        : {}),
       date: todayStr,
       staffName: currentStaff?.name || "Admin"
     };
@@ -2484,7 +2487,7 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
     return staffAllows(staff.permissions, staff.role, moduleName, actionName);
   };
 
-  const cancelAdmission = (studentId, reason, refundAmount = 0, refundMethod = 'Cash') => {
+  const cancelAdmission = (studentId, reason, refundAmount = 0, refundMethod = 'Cash', refundReferenceNo = '') => {
     if (!hasPermission('admissions', 'delete')) {
       toast.error('Permission denied: You do not have permission to cancel admissions.');
       return false;
@@ -2514,10 +2517,13 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         date: todayStr,
         ...feeCollector(),
       };
-      setPayments(prev => [newPayment, ...prev]);
+      // Non-cash refunds carry the Reference / UTR so the API accepts the new row.
+      const refundRef = trimReference(refundReferenceNo);
+      if (refundRef && requiresReference(newPayment.method)) newPayment.referenceNo = refundRef;
+      setPayments(prev => [stampPaymentReference(newPayment), ...prev]);
     }
 
-    archiveStudent(studentId, reason, refundAmount, refundMethod);
+    archiveStudent(studentId, reason, refundAmount, refundMethod, refundReferenceNo);
     return true;
   };
 

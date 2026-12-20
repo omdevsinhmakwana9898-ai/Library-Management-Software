@@ -2,6 +2,7 @@ import { paymentRowCanOpenReceipt } from './receipt.js';
 // Pure helpers for the Correct Entry flow (fixing wrong admission/renewal entries
 // atomically without voiding + losing the student's seat + re-admitting).
 import { periodEndDate, isIsoDate } from './dateUtils.js';
+import { requiresReference, referenceError, trimReference } from './paymentReference.js';
 
 export const DEFAULT_ENTRY_CORRECTION_WINDOW_DAYS = 2;
 
@@ -239,6 +240,16 @@ export function diffEntryCorrection(oldRecord, nextValues, oldPayment = null) {
     changes.push({ field: 'Payment Mode', from: oldMode, to: newMode });
   }
 
+  // Reference / UTR change (only when the caller supplied a reference value).
+  if (nextValues.referenceNo !== undefined) {
+    const oldRef = trimReference(oldPayment?.referenceNo);
+    const targetMode = nextValues.paymentMethod || oldMode;
+    const newRef = requiresReference(targetMode) ? trimReference(nextValues.referenceNo) : '';
+    if (oldRef !== newRef) {
+      changes.push({ field: 'Reference / UTR', from: oldRef || '—', to: newRef || '—' });
+    }
+  }
+
   return changes;
 }
 
@@ -292,9 +303,20 @@ export function buildEntryCorrection({
     null;
   const paymentMethod = corrections.paymentMethod || matchedStudentPayment?.method || rec.method || 'Cash';
 
+  // Reference / UTR: non-cash modes must carry one; Cash never keeps a stale reference.
+  const referenceProvided = corrections.referenceNo !== undefined && corrections.referenceNo !== null;
+  const nextReference = trimReference(referenceProvided ? corrections.referenceNo : matchedStudentPayment?.referenceNo);
+  if (requiresReference(paymentMethod)) {
+    const refErr = referenceError(paymentMethod, nextReference, { required: referenceProvided });
+    if (refErr) return { error: refErr };
+  }
+
   const changes = diffEntryCorrection(
     rec,
-    { planName, durationMonths, startDate, expiryDate, amountPaid: basePrice, discount, fine, paymentMethod },
+    {
+      planName, durationMonths, startDate, expiryDate, amountPaid: basePrice, discount, fine, paymentMethod,
+      ...(referenceProvided ? { referenceNo: nextReference } : {}),
+    },
     matchedStudentPayment
   );
 
@@ -340,6 +362,7 @@ export function buildEntryCorrection({
     fine,
     netTotal,
     method: paymentMethod,
+    ...(requiresReference(paymentMethod) && nextReference ? { referenceNo: nextReference } : { referenceNo: undefined }),
     date: matchedStudentPayment?.date || rec.paidOn || rec.date || today,
     paidOn: matchedStudentPayment?.paidOn || rec.paidOn || rec.date || today,
     periodStart: startDate,

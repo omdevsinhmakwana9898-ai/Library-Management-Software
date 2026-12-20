@@ -352,3 +352,56 @@ test('toast copy for sent / not sent / not attempted', () => {
   assert.equal(correctedReceiptToast('REC-9', { sent: false, reason: 'WhatsApp disconnected' }), 'Entry corrected! New receipt REC-9 saved (WhatsApp not sent: WhatsApp disconnected).');
   assert.equal(correctedReceiptToast('REC-9', null), 'Entry corrected! New receipt REC-9 saved.');
 });
+
+// --- Reference / UTR for non-cash corrections ---
+import { readFileSync } from 'node:fs';
+import { stampPaymentReference, REFERENCE_REQUIRED_MSG } from '../src/utils/paymentReference.js';
+
+const utrStudent = () => ({
+  id: 'STU-UTR', name: 'Test Student', branchId: 'br-1', seatNo: 'B-2',
+  planId: 'p1', planName: 'Full Day Plan', startDate: '2026-12-20', expiryDate: '2027-01-19', amountPaid: 1800, status: 'Active',
+  renewalHistory: [{ renewalId: 'RN-U1', planId: 'p1', planName: 'Full Day Plan', durationMonths: 1, startDate: '2026-12-20', endDate: '2027-01-19', amountPaid: 1800, basePrice: 1800, discount: 0, fine: 0, method: 'UPI / QR Code', receiptNo: 'REC-U1', date: '2026-12-20', paidOn: '2026-12-20' }],
+  paymentHistory: [{ receiptNo: 'REC-U1', studentId: 'STU-UTR', amount: 1800, discount: 0, fine: 0, netTotal: 1800, method: 'UPI / QR Code', referenceNo: 'OLDUTR111', date: '2026-12-20', paidOn: '2026-12-20' }],
+});
+const utrCorrections = (extra = {}) => ({ planId: 'p1', planName: 'Full Day Plan', durationMonths: 1, startDate: '2026-12-20', expiryDate: '2027-01-19', amountPaid: 1800, discount: 100, fine: 0, paymentMethod: 'UPI / QR Code', reason: 'Wrong amount', ...extra });
+const utrBuild = (student, corrections) => buildEntryCorrection({ student, renewalId: 'RN-U1', newReceiptNo: 'REC-U2', today: '2026-12-20', staffName: 'Admin', existingPayment: student.paymentHistory[0], corrections });
+
+test('correct entry: non-cash correction without UTR is rejected when reference is supplied empty', () => {
+  const s = utrStudent();
+  const built = utrBuild(s, utrCorrections({ referenceNo: '   ' }));
+  assert.equal(built.error, REFERENCE_REQUIRED_MSG);
+});
+
+test('correct entry: non-cash replacement receipt stores trimmed referenceNo', () => {
+  const s = utrStudent();
+  const built = utrBuild(s, utrCorrections({ referenceNo: '  NEWUTR222 ' }));
+  assert.equal(built.error, undefined);
+  const stamped = stampPaymentReference(built.replacementPayment);
+  assert.equal(stamped.referenceNo, 'NEWUTR222');
+  assert.ok(built.auditEntry.changes.some(c => c.field === 'Reference / UTR' && c.from === 'OLDUTR111' && c.to === 'NEWUTR222'));
+  assert.equal(built.studentUpdates.paymentHistory.find(p => p.receiptNo === 'REC-U2').referenceNo, 'NEWUTR222');
+});
+
+test('correct entry: switching to Cash clears the old referenceNo; omitted reference keeps old one', () => {
+  const s = utrStudent();
+  const cash = utrBuild(s, utrCorrections({ paymentMethod: 'Cash', referenceNo: 'OLDUTR111' }));
+  assert.equal(cash.error, undefined);
+  assert.equal(stampPaymentReference(cash.replacementPayment).referenceNo, undefined);
+  const kept = utrBuild(s, utrCorrections({}));
+  assert.equal(kept.replacementPayment.referenceNo, 'OLDUTR111');
+});
+
+test('correct entry: changing only the UTR counts as a change', () => {
+  const s = utrStudent();
+  const changes = diffEntryCorrection(s.renewalHistory[0], { paymentMethod: 'UPI / QR Code', referenceNo: 'X1' }, s.paymentHistory[0]);
+  assert.ok(changes.some(c => c.field === 'Reference / UTR'));
+});
+
+test('Correct Entry modal renders Reference / UTR input for non-cash modes, prefilled, and blocks submit without it', () => {
+  const modal = readFileSync(new URL('../src/components/Modals/CorrectEntryModal.jsx', import.meta.url), 'utf8');
+  assert.match(modal, /data-testid="correct-entry-reference-input"/);
+  assert.match(modal, /existingPayment\?\.referenceNo \|\| record\?\.referenceNo \|\| ''/);
+  assert.match(modal, /needsReference = requiresReference\(paymentMethod\)/);
+  assert.match(modal, /if \(needsReference && refErr\)/);
+  assert.match(modal, /referenceNo: needsReference \? trimReference\(referenceNo\) : ''/);
+});

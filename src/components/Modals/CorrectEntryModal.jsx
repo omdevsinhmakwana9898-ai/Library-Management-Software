@@ -11,6 +11,12 @@ import {
 } from '../../utils/entryCorrection';
 import { anchorDayFromStudent } from '../../utils/dateUtils';
 import { cycleConfig } from '../../utils/billingCycle';
+import {
+  requiresReference,
+  referenceError,
+  trimReference,
+  REFERENCE_MAX,
+} from '../../utils/paymentReference';
 
 const computeTierNetPrice = (tier) => {
   if (!tier) return 0;
@@ -63,6 +69,8 @@ const CorrectEntryModal = ({
   const [paymentMethod, setPaymentMethod] = useState(
     CORRECTION_PAYMENT_MODES.includes(initialMode) ? initialMode : initialMode || 'Cash'
   );
+  const [referenceNo, setReferenceNo] = useState(existingPayment?.referenceNo || record?.referenceNo || '');
+  const [refAttempted, setRefAttempted] = useState(false);
   const [selectedChip, setSelectedChip] = useState('');
   const [customNote, setCustomNote] = useState('');
   const [error, setError] = useState('');
@@ -91,6 +99,8 @@ const CorrectEntryModal = ({
     setDiscount(Number(record.discount ?? existingPayment?.discount ?? 0));
     setFine(Number(record.fine ?? existingPayment?.fine ?? 0));
     setPaymentMethod(existingPayment?.method || record.method || 'Cash');
+    setReferenceNo(existingPayment?.referenceNo || record?.referenceNo || '');
+    setRefAttempted(false);
     setSelectedChip('');
     setCustomNote('');
     setError('');
@@ -171,10 +181,11 @@ const CorrectEntryModal = ({
           discount,
           fine,
           paymentMethod,
+          referenceNo,
         },
         existingPayment
       ),
-    [record, planName, durationMonths, startDate, expiryDate, amountPaid, discount, fine, paymentMethod, existingPayment]
+    [record, planName, durationMonths, startDate, expiryDate, amountPaid, discount, fine, paymentMethod, referenceNo, existingPayment]
   );
 
   const autoSendTouchedRef = useRef(false);
@@ -190,6 +201,10 @@ const CorrectEntryModal = ({
   }, [selectedChip, customNote]);
 
   if (!isOpen || !student || !record) return null;
+
+  // Non-cash payment modes (UPI / Card / Bank Transfer) need a Reference / UTR number (API rule).
+  const needsReference = requiresReference(paymentMethod);
+  const refErr = needsReference ? referenceError(paymentMethod, referenceNo, { required: true }) : '';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -210,6 +225,11 @@ const CorrectEntryModal = ({
       setError('No values were changed. Update at least one field to save a correction.');
       return;
     }
+    if (needsReference && refErr) {
+      setRefAttempted(true);
+      setError(refErr);
+      return;
+    }
     setSaving(true);
     try {
       const res = await onSave({
@@ -223,6 +243,7 @@ const CorrectEntryModal = ({
         discount: Number(discount || 0),
         fine: Number(fine || 0),
         paymentMethod,
+        referenceNo: needsReference ? trimReference(referenceNo) : '',
         reason: resolvedReason,
       });
       if (res?.error) {
@@ -493,7 +514,7 @@ const CorrectEntryModal = ({
                       key={mode}
                       type="button"
                       data-testid={`correct-mode-${mode.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-                      onClick={() => setPaymentMethod(mode)}
+                      onClick={() => { setPaymentMethod(mode); setRefAttempted(false); }}
                       style={{
                         padding: '6px 10px',
                         borderRadius: '8px',
@@ -510,6 +531,30 @@ const CorrectEntryModal = ({
                   );
                 })}
               </div>
+              {needsReference && (
+                <div data-testid="correct-entry-reference" style={{ marginTop: '10px' }}>
+                  <label htmlFor="correct-entry-reference-input" className="form-label" style={{ fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px', display: 'block' }}>
+                    Reference / UTR Number <span style={{ color: '#dc2626' }}>*</span>
+                  </label>
+                  <input
+                    id="correct-entry-reference-input"
+                    data-testid="correct-entry-reference-input"
+                    type="text"
+                    autoComplete="off"
+                    className="form-input"
+                    value={referenceNo}
+                    maxLength={REFERENCE_MAX}
+                    placeholder="e.g. UPI UTR / Transaction ID"
+                    aria-required="true"
+                    aria-invalid={Boolean(refAttempted && refErr)}
+                    onChange={(e) => { setReferenceNo(e.target.value); if (refAttempted) setRefAttempted(false); }}
+                    style={{ width: '100%', boxSizing: 'border-box', fontSize: '14px', borderColor: refAttempted && refErr ? '#f87171' : undefined }}
+                  />
+                  {refAttempted && refErr && (
+                    <div role="alert" data-testid="correct-entry-reference-error" style={{ fontSize: '12px', color: '#dc2626', marginTop: '6px' }}>{refErr}</div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Correction Reason (Required) */}

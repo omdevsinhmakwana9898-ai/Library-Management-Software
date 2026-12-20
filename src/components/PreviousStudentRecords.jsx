@@ -311,10 +311,13 @@ export const PreviousStudentRecords = ({ setActiveTab }) => {
                   <div style={{ fontSize: '13px', color: '#991b1b', lineHeight: 1.4 }}>
                     <strong>Reason:</strong> {studentCancellations[0].reason}
                   </div>
-                  <div style={{ display: 'flex', gap: '16px', marginTop: '6px', fontSize: '12px', color: '#b91c1c' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: '6px', fontSize: '12px', color: '#b91c1c' }}>
                     <span>Processed By: <strong>{studentCancellations[0].staffName || 'Admin'}</strong></span>
                     {studentCancellations[0].refundAmount > 0 && (
                       <span>Refund: <strong style={{ color: REFUND_AMOUNT_COLOR }}>{formatSignedRupeeAmount(studentCancellations[0].refundAmount, true)}</strong>{(studentCancellations[0].refundMethod ? displayPaymentMode(studentCancellations[0].refundMethod) : refundModeLabel) ? ' via ' + (studentCancellations[0].refundMethod ? displayPaymentMode(studentCancellations[0].refundMethod) : refundModeLabel) : ''}</span>
+                    )}
+                    {studentCancellations[0].refundAmount > 0 && studentCancellations[0].refundReferenceNo && (
+                      <span data-testid="previous-cancel-refund-ref" style={{ overflowWrap: 'anywhere' }}>Ref: <strong>{studentCancellations[0].refundReferenceNo}</strong></span>
                     )}
                   </div>
                 </div>
