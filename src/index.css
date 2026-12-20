@@ -1511,3 +1511,16 @@ html[data-theme="dark"] #session-bar { background: #1c1917 !important; color: #f
 @media (max-width: 400px) {
   .duration-mode-toggle label { flex: 1 1 auto; justify-content: center; }
 }
+
+/* Period last date, shown once next to the admission/renew total */
+.period-valid-until {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+.period-valid-until strong {
+  font-weight: 700;
+  color: var(--text-primary);
+}

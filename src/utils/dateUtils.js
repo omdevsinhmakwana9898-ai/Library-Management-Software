@@ -68,6 +68,20 @@ export function formatDate(date) {
   return `${year}-${month}-${day}`;
 }
 
+const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Inclusive period end for staff, e.g. 2026-12-31 → "31 Dec 2026". Uses the calendar date, not the machine timezone. */
+export function formatPeriodEnd(iso) {
+  const raw = String(iso || '').slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return '';
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+  return `${day} ${MONTH_NAMES_SHORT[month - 1]} ${year}`;
+}
+
 /**
  * Parse 'YYYY-MM-DD' safely without timezone offset issues
  */
