@@ -36,7 +36,7 @@ import { planAppliesToSection } from '../../utils/scopeResolver';
 import { childrenAfterSectionChange, shiftAfterPlanChange, shouldFilterPlansByShift } from '../../utils/admissionHierarchy';
 import { clientCanEditAmount } from '../../utils/amountPermission';
 import { getCanonicalSeatTypes, areSeatTypesEquivalent } from '../../utils/seatTypeUtils';
-import { getPlanSeatTypeIds, planMatchesSeatType, getSeatTypesForPlan, seatTypeAfterPlanPick } from '../../utils/planSeatTypes';
+import { getPlanSeatTypeIds, planMatchesSeatType, getSeatTypesForPlan, seatTypeAfterPlanPick, resolveExactSeatTypeId } from '../../utils/planSeatTypes';
 
 export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPayload, onAdmitted }) => {
   const { 
@@ -640,7 +640,14 @@ export const NewStudentModal = ({ isOpen, onClose, onPrintReceipt, waitlistPaylo
       gender,
       branchId: branchId || undefined,
       sectionId: sectionId || undefined,
-      seatTypeId,
+      seatTypeId: resolveExactSeatTypeId(seatTypeId, {
+        plan: admissionPlan,
+        sectionId,
+        branchId,
+        seatNo: isFixed ? seatNo : '',
+        seats,
+        seatTypes,
+      }),
       planId,
       shiftId,
       shift: shifts.find(s => s.id === shiftId)?.name || 'Full Day',
