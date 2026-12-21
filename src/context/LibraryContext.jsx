@@ -1824,7 +1824,8 @@ export const LibraryProvider = ({ children, readOnly = false, lockedStaffId = nu
         alert(`Configuration Conflict: Plan "${plan.name}" does not belong to the selected section.`);
         return null;
       }
-      if (getPlanSeatTypeIds(plan).length > 0 && studentData.seatTypeId && !getPlanSeatTypeIds(plan).includes(studentData.seatTypeId)) {
+      // Same-named seat types in different rooms (e.g. two "Fixed" types) are treated as equivalent, as in the admission form.
+      if (getPlanSeatTypeIds(plan).length > 0 && studentData.seatTypeId && !planMatchesSeatType(plan, studentData.seatTypeId, seatTypes)) {
         alert(`Configuration Conflict: Plan "${plan.name}" is not compatible with the selected seat type.`);
         return null;
       }
