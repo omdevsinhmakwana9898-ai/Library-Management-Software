@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { LifeBuoy, Plus, X, Paperclip, Send, ArrowLeft, Download, Search, RefreshCw } from 'lucide-react';
 import { api, downloadFile } from '../utils/api';
 import { SUPPORT_EMAIL } from '../utils/support';
+import { clearDeepLinkHash } from '../utils/deepLink';
 import { useLibrary } from '../context/LibraryContext';
 
 export const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
@@ -286,7 +287,7 @@ export const SupportCenter = ({ embedded = false }) => {
 
   const closeChat = () => {
     setOpen(null);
-    if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+    if (window.location.hash) clearDeepLinkHash('support');
     load({ pageNo: 1, silent: true });
   };
   const showList = !open || wide;
