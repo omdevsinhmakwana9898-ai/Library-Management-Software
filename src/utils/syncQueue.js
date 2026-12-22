@@ -1,4 +1,4 @@
-import { removedKeys } from './syncRebase.js';
+import { removedKeys, rowKey } from './syncRebase.js';
 
 /** Collections persisted by LibraryContext, mapped to backend collection names. */
 export const SYNCED_COLLECTIONS = [
@@ -125,6 +125,27 @@ export function createSyncQueue({ delay = 400, onError, onStale, write } = {}) {
       pending.set(key, value);
       clearTimer(key);
       timers.set(key, setTimeout(() => { timers.delete(key); push(key, value); }, delay));
+    },
+    /** Resolves true once lastItems for `key` contains `id` and the key is not inflight; false on timeout. */
+    waitForRecord(key, id, { timeoutMs = 15000, intervalMs = 100 } = {}) {
+      const want = String(id);
+      const started = Date.now();
+      return new Promise((resolve) => {
+        const tick = () => {
+          const items = lastItems.get(key) || [];
+          const found = items.some((row) => rowKey(key, row) === want);
+          if (found && !inflight.has(key)) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() - started >= timeoutMs) {
+            resolve(false);
+            return;
+          }
+          setTimeout(tick, intervalMs);
+        };
+        tick();
+      });
     },
   };
 }
